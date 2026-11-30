@@ -138,7 +138,7 @@ Resources:
               Action: dynamodb:Query
               Resource: !Sub ${NodesTable.Arn}/index/byOwner
             - Effect: Allow
-              Action: [dynamodb:PutItem, dynamodb:GetItem]
+              Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:UpdateItem]
               Resource: !GetAtt NodesTable.Arn
             - Effect: Allow
               Action: dynamodb:Query

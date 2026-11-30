@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
 import { IoTDataPlaneClient, PublishCommand } from '@aws-sdk/client-iot-data-plane';
 import { validate } from './lib/schemas.mjs';
 
@@ -210,21 +210,27 @@ async function updateNode(sub, event) {
   if (!node) return notYours(deviceId);
   if (update.pigHours && node.type !== 'door') return fail(400, 'invalid_body', 'pigHours is for door nodes only');
   const item = validate('db/node', { ...node, ...update });
-  // Built before the write, so a node we can't return is never saved behind a 500.
-  const apiNode = toApiNode(item, await getLatest(deviceId), Date.now());
-  if (!isValidNode(apiNode)) return fail(500, 'internal', 'internal error');
+  // Checked before the write, so a node we can't return is never saved behind a 500.
+  const latest = await getLatest(deviceId);
+  if (!isValidNode(toApiNode(item, latest, Date.now()))) return fail(500, 'internal', 'internal error');
+  const fields = Object.keys(update);
+  let stored;
   try {
-    await db.send(new PutCommand({
+    // SET only the sent fields, so two overlapping PATCHes can't undo each other.
+    ({ Attributes: stored } = await db.send(new UpdateCommand({
       TableName: NODES,
-      Item: item,
+      Key: { deviceId },
+      UpdateExpression: `SET ${fields.map((f) => `#${f} = :${f}`).join(', ')}`,
       ConditionExpression: 'ownerSub = :sub',
-      ExpressionAttributeValues: { ':sub': sub },
-    }));
+      ExpressionAttributeNames: Object.fromEntries(fields.map((f) => [`#${f}`, f])),
+      ExpressionAttributeValues: { ':sub': sub, ...Object.fromEntries(fields.map((f) => [`:${f}`, item[f]])) },
+      ReturnValues: 'ALL_NEW',
+    })));
   } catch (err) {
     if (err.name === 'ConditionalCheckFailedException') return notYours(deviceId);
     throw err;
   }
-  return reply(200, apiNode);
+  return reply(200, toApiNode(stored, latest, Date.now()));
 }
 
 const makeCmdId = () => `c-${Array.from({ length: 8 }, () => randomInt(36).toString(36)).join('')}`;

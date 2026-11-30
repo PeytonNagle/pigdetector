@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { IoTDataPlaneClient } from '@aws-sdk/client-iot-data-plane';
 import { handler } from '../index.mjs';
 import { validate } from '../lib/schemas.mjs';
@@ -35,7 +35,7 @@ let nodes;
 let latest;
 let history;
 let sent;
-let putError;
+let writeError;
 let published;
 let publishError;
 
@@ -44,7 +44,7 @@ beforeEach(() => {
   latest = {};
   history = [];
   sent = [];
-  putError = null;
+  writeError = null;
   published = [];
   publishError = null;
   // Hooks also run around subtests, inside a test whose mocks are still on.
@@ -65,11 +65,17 @@ beforeEach(() => {
     }
     if (command instanceof GetCommand) return { Item: (input.TableName === 'pd_nodes' ? nodes : latest)[input.Key.deviceId] };
     if (command instanceof PutCommand) {
-      if (putError) throw putError;
-      const owner = input.ExpressionAttributeValues?.[':sub'];
-      if (owner && nodes[input.Item.deviceId]?.ownerSub !== owner) throw conditionFailed();
+      if (writeError) throw writeError;
       nodes[input.Item.deviceId] = input.Item;
       return {};
+    }
+    if (command instanceof UpdateCommand) {
+      if (writeError) throw writeError;
+      const { deviceId } = input.Key;
+      if (nodes[deviceId]?.ownerSub !== input.ExpressionAttributeValues[':sub']) throw conditionFailed();
+      const set = Object.entries(input.ExpressionAttributeNames).map(([ref, field]) => [field, input.ExpressionAttributeValues[`:${ref.slice(1)}`]]);
+      nodes[deviceId] = { ...nodes[deviceId], ...Object.fromEntries(set) };
+      return { Attributes: nodes[deviceId] };
     }
     throw new Error(`unexpected command ${command.constructor.name}`);
   });
@@ -207,7 +213,7 @@ test('POST /nodes rejects bad bodies', async (t) => {
 
 test('POST /nodes refuses a node any account already registered', async () => {
   latest = { [dbTemp.deviceId]: latestTemp };
-  putError = new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} });
+  writeError = new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} });
   const res = await call('POST /nodes', registerTemp);
   expectError(res, 409, 'already_registered');
   assert.deepEqual(res.body, alreadyRegistered);
@@ -305,7 +311,7 @@ const withPath = (deviceId) => ({ pathParameters: { deviceId } });
 const getNode = (deviceId) => call('GET /nodes/{deviceId}', undefined, withPath(deviceId));
 const patchNode = (deviceId, body) => call('PATCH /nodes/{deviceId}', body, withPath(deviceId));
 const sendCommand = (deviceId, body) => call('POST /nodes/{deviceId}/commands', body, withPath(deviceId));
-const putItem = () => sent.find((c) => c instanceof PutCommand)?.input;
+const nodeUpdate = () => sent.find((c) => c instanceof UpdateCommand)?.input;
 const payloadOf = (input) => JSON.parse(Buffer.from(input.payload).toString('utf8'));
 
 test('GET node rejects a bad device ID before reading', async () => {
@@ -363,7 +369,7 @@ test('PATCH node rejects bad IDs and bodies', async (t) => {
       nodes = { [dbDoor.deviceId]: dbDoor };
       latest = { [dbDoor.deviceId]: latestDoor };
       expectError(await patchNode(deviceId, body), 400, code);
-      assert.equal(putItem(), undefined);
+      assert.equal(nodeUpdate(), undefined);
     });
   }
 });
@@ -377,10 +383,10 @@ test('PATCH node hides nodes the caller doesn\'t own', async (t) => {
   for (const [name, [owned, error]] of Object.entries(cases)) {
     await t.test(name, async () => {
       nodes = owned;
-      putError = error;
+      writeError = error;
       latest = { [dbDoor.deviceId]: latestDoor };
       expectError(await patchNode(dbDoor.deviceId, updateDoor), 404, 'node_not_found');
-      if (!error) assert.equal(putItem(), undefined);
+      if (!error) assert.equal(nodeUpdate(), undefined);
     });
   }
 });
@@ -391,14 +397,15 @@ test('PATCH node stores the new name and pig hours and returns the node', async 
   const res = await patchNode(dbDoor.deviceId, updateDoor);
   validate('api/node', res.body);
   assert.deepEqual(res, { status: 200, body: { ...apiDoor, ...updateDoor } });
-  const put = putItem();
-  validate('db/node', put.Item);
-  assert.deepEqual(put.Item, { ...dbDoor, ...updateDoor });
-  assert.equal(put.TableName, 'pd_nodes');
-  assert.equal(put.ConditionExpression, 'ownerSub = :sub');
+  validate('db/node', nodes[dbDoor.deviceId]);
+  assert.deepEqual(nodes[dbDoor.deviceId], { ...dbDoor, ...updateDoor });
+  const update = nodeUpdate();
+  assert.equal(update.TableName, 'pd_nodes');
+  assert.equal(update.ConditionExpression, 'ownerSub = :sub');
 });
 
-test('PATCH node changes only the fields sent', async (t) => {
+// Writing only the sent fields keeps two overlapping PATCHes from undoing each other.
+test('PATCH node writes only the fields sent', async (t) => {
   const cases = { 'name only': { name: 'Back door' }, 'pig hours only': { pigHours: { start: '01:00', end: '02:00' } } };
   for (const [name, body] of Object.entries(cases)) {
     await t.test(name, async () => {
@@ -406,6 +413,7 @@ test('PATCH node changes only the fields sent', async (t) => {
       latest = { [dbDoor.deviceId]: latestDoor };
       assert.equal((await patchNode(dbDoor.deviceId, body)).status, 200);
       assert.deepEqual(nodes[dbDoor.deviceId], { ...dbDoor, ...body });
+      assert.deepEqual(Object.values(nodeUpdate().ExpressionAttributeNames), Object.keys(body));
     });
   }
 });
@@ -424,14 +432,14 @@ test('PATCH node saves nothing when its stored state breaks the contract', async
   nodes = { [dbDoor.deviceId]: dbDoor };
   latest = { [dbDoor.deviceId]: { ...latestTemp, deviceId: dbDoor.deviceId } };
   expectError(await patchNode(dbDoor.deviceId, updateDoor), 500, 'internal');
-  assert.equal(putItem(), undefined);
+  assert.equal(nodeUpdate(), undefined);
 });
 
 test('PATCH node refuses pig hours on a temp node', async () => {
   nodes = { [dbTemp.deviceId]: nodeTemp };
   latest = { [dbTemp.deviceId]: latestTemp };
   expectError(await patchNode(dbTemp.deviceId, { pigHours: updateDoor.pigHours }), 400, 'invalid_body');
-  assert.equal(putItem(), undefined);
+  assert.equal(nodeUpdate(), undefined);
 });
 
 const ownBoth = (doorMode = 'manual') => {
