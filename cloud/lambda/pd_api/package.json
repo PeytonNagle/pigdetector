@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1161.0",
+    "@aws-sdk/client-iot-data-plane": "3.1161.0",
     "@aws-sdk/lib-dynamodb": "3.1161.0",
     "ajv": "8.20.0",
     "esbuild": "0.28.2"
