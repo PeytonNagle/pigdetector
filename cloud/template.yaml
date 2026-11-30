@@ -11,6 +11,10 @@ Parameters:
     Type: String
     Default: http://localhost:5500
     Description: Local dev server for web/
+  IotDataEndpoint:
+    Type: String
+    Default: a1h01vt47w0y8q-ats.iot.us-west-1.amazonaws.com
+    Description: This account's iot:Data-ATS host (aws iot describe-endpoint --endpoint-type iot:Data-ATS)
 
 Resources:
   # ---------- DynamoDB (C3) ----------
@@ -90,7 +94,7 @@ Resources:
       CorsConfiguration:
         AllowOrigins: [!Ref SiteUrl, !Ref LocalUrl]
         AllowHeaders: [authorization, content-type]
-        AllowMethods: [GET, POST]
+        AllowMethods: [GET, POST, PATCH]
         MaxAge: 600
 
   ApiFunction:
@@ -106,6 +110,9 @@ Resources:
       Timeout: 10
       LoggingConfig:
         LogGroup: !Ref ApiFunctionLogs
+      Environment:
+        Variables:
+          IOT_ENDPOINT: !Ref IotDataEndpoint
       Events:
         ListNodes:
           Type: HttpApi
@@ -113,9 +120,18 @@ Resources:
         RegisterNode:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /nodes }
+        GetNode:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/nodes/{deviceId}" }
+        UpdateNode:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: PATCH, Path: "/nodes/{deviceId}" }
         NodeHistory:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/nodes/{deviceId}/history" }
+        SendCommand:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/nodes/{deviceId}/commands" }
       Policies:
         - Statement:
             - Effect: Allow
@@ -130,6 +146,9 @@ Resources:
             - Effect: Allow
               Action: dynamodb:GetItem
               Resource: !GetAtt LatestTable.Arn
+            - Effect: Allow
+              Action: iot:Publish
+              Resource: !Sub arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/pigdetector/pd-*/cmd
     Metadata:
       BuildMethod: esbuild
       BuildProperties:
@@ -162,7 +181,7 @@ Resources:
     Type: AWS::CloudWatch::Alarm
     Properties:
       AlarmName: pd-api-invalid-nodes
-      AlarmDescription: A node's latest state breaks the API contract, so GET /nodes left it out or POST /nodes refused it. See /aws/lambda/pd-api.
+      AlarmDescription: A node's latest state breaks the API contract, so GET /nodes left it out, GET or PATCH /nodes/{deviceId} answered 500, or POST /nodes refused it. See /aws/lambda/pd-api.
       Namespace: PigDetector
       MetricName: ApiInvalidNodes
       Statistic: Sum

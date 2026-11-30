@@ -2,6 +2,7 @@ import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { IoTDataPlaneClient } from '@aws-sdk/client-iot-data-plane';
 import { handler } from '../index.mjs';
 import { validate } from '../lib/schemas.mjs';
 import dbDoor from '../../../../fixtures/db/node.door.json' with { type: 'json' };
@@ -17,17 +18,26 @@ import notSeen from '../../../../fixtures/api/errors/error.node-not-seen.json' w
 import dbHistoryDoor from '../../../../fixtures/db/history.door.json' with { type: 'json' };
 import apiHistoryDoor from '../../../../fixtures/api/history.door.json' with { type: 'json' };
 import apiHistoryTemp from '../../../../fixtures/api/history.temp.json' with { type: 'json' };
+import updateDoor from '../../../../fixtures/api/update-request.door.json' with { type: 'json' };
+import setMode from '../../../../fixtures/api/command-request.set-mode.json' with { type: 'json' };
+import setLed from '../../../../fixtures/api/command-request.set-led.json' with { type: 'json' };
+import setLimits from '../../../../fixtures/api/command-request.limits.json' with { type: 'json' };
+import autoMode from '../../../../fixtures/api/errors/error.auto-mode.json' with { type: 'json' };
 
 const SUB = dbDoor.ownerSub;
 const NOW = 1763164805000;
 const latestDoor = { v: 1, deviceId: dbDoor.deviceId, type: 'door', ...apiDoor.latest, source: 'live' };
 const nodeTemp = { ...dbTemp, name: apiTemp.name };
 
+const conditionFailed = () => new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} });
+
 let nodes;
 let latest;
 let history;
 let sent;
 let putError;
+let published;
+let publishError;
 
 beforeEach(() => {
   nodes = {};
@@ -35,6 +45,8 @@ beforeEach(() => {
   history = [];
   sent = [];
   putError = null;
+  published = [];
+  publishError = null;
   // Hooks also run around subtests, inside a test whose mocks are still on.
   mock.restoreAll();
   mock.timers.reset();
@@ -54,10 +66,17 @@ beforeEach(() => {
     if (command instanceof GetCommand) return { Item: (input.TableName === 'pd_nodes' ? nodes : latest)[input.Key.deviceId] };
     if (command instanceof PutCommand) {
       if (putError) throw putError;
+      const owner = input.ExpressionAttributeValues?.[':sub'];
+      if (owner && nodes[input.Item.deviceId]?.ownerSub !== owner) throw conditionFailed();
       nodes[input.Item.deviceId] = input.Item;
       return {};
     }
     throw new Error(`unexpected command ${command.constructor.name}`);
+  });
+  mock.method(IoTDataPlaneClient.prototype, 'send', async (command) => {
+    if (publishError) throw publishError;
+    published.push(command.input);
+    return {};
   });
 });
 
@@ -279,4 +298,241 @@ test('GET history rejects bad IDs and queries', async (t) => {
       assert.equal(sent.length, 0);
     });
   }
+});
+
+const OTHER_SUB = '00000000-0000-4000-8000-000000000000';
+const withPath = (deviceId) => ({ pathParameters: { deviceId } });
+const getNode = (deviceId) => call('GET /nodes/{deviceId}', undefined, withPath(deviceId));
+const patchNode = (deviceId, body) => call('PATCH /nodes/{deviceId}', body, withPath(deviceId));
+const sendCommand = (deviceId, body) => call('POST /nodes/{deviceId}/commands', body, withPath(deviceId));
+const putItem = () => sent.find((c) => c instanceof PutCommand)?.input;
+const payloadOf = (input) => JSON.parse(Buffer.from(input.payload).toString('utf8'));
+
+test('GET node rejects a bad device ID before reading', async () => {
+  expectError(await getNode('pd-xyz'), 400, 'invalid_device_id');
+  assert.equal(sent.length, 0);
+});
+
+test('GET node hides nodes the caller doesn\'t own', async (t) => {
+  const cases = {
+    'another account\'s node': { [dbDoor.deviceId]: { ...dbDoor, ownerSub: OTHER_SUB } },
+    'unregistered node': {},
+  };
+  for (const [name, owned] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      nodes = owned;
+      latest = { [dbDoor.deviceId]: latestDoor };
+      expectError(await getNode(dbDoor.deviceId), 404, 'node_not_found');
+      assert.equal(sent.some((c) => c.input.TableName === 'pd_latest'), false);
+    });
+  }
+});
+
+test('GET node returns the caller\'s node joined with its latest state', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  latest = { [dbDoor.deviceId]: latestDoor };
+  const res = await getNode(dbDoor.deviceId);
+  validate('api/node', res.body);
+  assert.deepEqual(res, { status: 200, body: apiDoor });
+});
+
+test('GET node answers 500 and logs a node whose stored state breaks the contract', async () => {
+  const log = mock.method(console, 'error', () => {});
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  latest = { [dbDoor.deviceId]: { ...latestTemp, deviceId: dbDoor.deviceId } };
+  expectError(await getNode(dbDoor.deviceId), 500, 'internal');
+  assert.equal(JSON.parse(log.mock.calls[0].arguments[0]).event, 'invalid_node');
+});
+
+test('PATCH node rejects bad IDs and bodies', async (t) => {
+  const cases = {
+    'bad ID': ['pd-xyz', updateDoor, 'invalid_device_id'],
+    'not JSON': [dbDoor.deviceId, '{name:', 'invalid_body'],
+    'no body': [dbDoor.deviceId, undefined, 'invalid_body'],
+    'array body': [dbDoor.deviceId, [updateDoor], 'invalid_body'],
+    'neither field': [dbDoor.deviceId, { color: 'red' }, 'invalid_body'],
+    'blank name': [dbDoor.deviceId, { name: '   ' }, 'invalid_body'],
+    'name over 40 characters': [dbDoor.deviceId, { name: 'x'.repeat(41) }, 'invalid_body'],
+    'numeric name': [dbDoor.deviceId, { name: 7 }, 'invalid_body'],
+    'hour 24': [dbDoor.deviceId, { pigHours: { start: '24:00', end: '05:00' } }, 'invalid_body'],
+    'start equals end': [dbDoor.deviceId, { pigHours: { start: '05:00', end: '05:00' } }, 'invalid_body'],
+    'null pig hours': [dbDoor.deviceId, { pigHours: null }, 'invalid_body'],
+  };
+  for (const [name, [deviceId, body, code]] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      nodes = { [dbDoor.deviceId]: dbDoor };
+      latest = { [dbDoor.deviceId]: latestDoor };
+      expectError(await patchNode(deviceId, body), 400, code);
+      assert.equal(putItem(), undefined);
+    });
+  }
+});
+
+test('PATCH node hides nodes the caller doesn\'t own', async (t) => {
+  const cases = {
+    'another account\'s node': [{ [dbDoor.deviceId]: { ...dbDoor, ownerSub: OTHER_SUB } }, null],
+    'unregistered node': [{}, null],
+    'owner changed before the write': [{ [dbDoor.deviceId]: dbDoor }, conditionFailed()],
+  };
+  for (const [name, [owned, error]] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      nodes = owned;
+      putError = error;
+      latest = { [dbDoor.deviceId]: latestDoor };
+      expectError(await patchNode(dbDoor.deviceId, updateDoor), 404, 'node_not_found');
+      if (!error) assert.equal(putItem(), undefined);
+    });
+  }
+});
+
+test('PATCH node stores the new name and pig hours and returns the node', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  latest = { [dbDoor.deviceId]: latestDoor };
+  const res = await patchNode(dbDoor.deviceId, updateDoor);
+  validate('api/node', res.body);
+  assert.deepEqual(res, { status: 200, body: { ...apiDoor, ...updateDoor } });
+  const put = putItem();
+  validate('db/node', put.Item);
+  assert.deepEqual(put.Item, { ...dbDoor, ...updateDoor });
+  assert.equal(put.TableName, 'pd_nodes');
+  assert.equal(put.ConditionExpression, 'ownerSub = :sub');
+});
+
+test('PATCH node changes only the fields sent', async (t) => {
+  const cases = { 'name only': { name: 'Back door' }, 'pig hours only': { pigHours: { start: '01:00', end: '02:00' } } };
+  for (const [name, body] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      nodes = { [dbDoor.deviceId]: dbDoor };
+      latest = { [dbDoor.deviceId]: latestDoor };
+      assert.equal((await patchNode(dbDoor.deviceId, body)).status, 200);
+      assert.deepEqual(nodes[dbDoor.deviceId], { ...dbDoor, ...body });
+    });
+  }
+});
+
+test('PATCH node trims the name and pig hours', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  latest = { [dbDoor.deviceId]: latestDoor };
+  const res = await patchNode(dbDoor.deviceId, { name: '  Back door ', pigHours: { start: ' 22:30', end: '06:00 ' } });
+  assert.equal(res.status, 200);
+  assert.equal(nodes[dbDoor.deviceId].name, 'Back door');
+  assert.deepEqual(nodes[dbDoor.deviceId].pigHours, { start: '22:30', end: '06:00' });
+});
+
+test('PATCH node saves nothing when its stored state breaks the contract', async () => {
+  mock.method(console, 'error', () => {});
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  latest = { [dbDoor.deviceId]: { ...latestTemp, deviceId: dbDoor.deviceId } };
+  expectError(await patchNode(dbDoor.deviceId, updateDoor), 500, 'internal');
+  assert.equal(putItem(), undefined);
+});
+
+test('PATCH node refuses pig hours on a temp node', async () => {
+  nodes = { [dbTemp.deviceId]: nodeTemp };
+  latest = { [dbTemp.deviceId]: latestTemp };
+  expectError(await patchNode(dbTemp.deviceId, { pigHours: updateDoor.pigHours }), 400, 'invalid_body');
+  assert.equal(putItem(), undefined);
+});
+
+const ownBoth = (doorMode = 'manual') => {
+  nodes = { [dbDoor.deviceId]: dbDoor, [dbTemp.deviceId]: nodeTemp };
+  latest = { [dbDoor.deviceId]: { ...latestDoor, mode: doorMode }, [dbTemp.deviceId]: latestTemp };
+};
+
+test('POST command rejects bad IDs and commands', async (t) => {
+  const door = dbDoor.deviceId;
+  const temp = dbTemp.deviceId;
+  const cases = {
+    'bad ID': ['pd-xyz', setMode, 'invalid_device_id'],
+    'not JSON': [door, '{action:', 'invalid_body'],
+    'no body': [door, undefined, 'invalid_body'],
+    'array body': [door, [setMode], 'invalid_body'],
+    'unknown action': [door, { action: 'reboot' }, 'invalid_command'],
+    'setMode without mode': [door, { action: 'setMode' }, 'invalid_command'],
+    'LED as a string': [door, { action: 'setLed', led: 'on' }, 'invalid_command'],
+    'open limit under 5 s': [door, { action: 'setLimits', limits: { openMaxSec: 4 } }, 'invalid_command'],
+    'temp limit over 20 C': [temp, { action: 'setLimits', limits: { tempMaxC: 21 } }, 'invalid_command'],
+    'no limit given': [door, { action: 'setLimits', limits: {} }, 'invalid_command'],
+    'temp limit on a door node': [door, { action: 'setLimits', limits: { tempMaxC: 3 } }, 'invalid_command'],
+    'open limit on a temp node': [temp, { action: 'setLimits', limits: { openMaxSec: 45 } }, 'invalid_command'],
+    'both limits': [door, { action: 'setLimits', limits: { openMaxSec: 45, tempMaxC: 3 } }, 'invalid_command'],
+  };
+  for (const [name, [deviceId, body, code]] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      ownBoth();
+      expectError(await sendCommand(deviceId, body), 400, code);
+      assert.equal(published.length, 0);
+    });
+  }
+});
+
+test('POST command hides nodes the caller doesn\'t own', async (t) => {
+  const cases = {
+    'another account\'s node': { [dbDoor.deviceId]: { ...dbDoor, ownerSub: OTHER_SUB } },
+    'unregistered node': {},
+  };
+  for (const [name, owned] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      nodes = owned;
+      latest = { [dbDoor.deviceId]: { ...latestDoor, mode: 'manual' } };
+      expectError(await sendCommand(dbDoor.deviceId, setMode), 404, 'node_not_found');
+      assert.equal(published.length, 0);
+    });
+  }
+});
+
+test('POST command publishes to the node\'s cmd topic and returns 202 with the cmdId', async (t) => {
+  for (const [name, body] of Object.entries({ setMode, setLed, setLimits })) {
+    await t.test(name, async () => {
+      ownBoth();
+      const res = await sendCommand(dbDoor.deviceId, body);
+      validate('api/command', res.body);
+      assert.equal(res.status, 202);
+      assert.equal(published.length, 1);
+      const [input] = published;
+      assert.equal(input.topic, `pigdetector/${dbDoor.deviceId}/cmd`);
+      assert.equal(input.qos, 1);
+      assert.ok(!input.retain);
+      const message = payloadOf(input);
+      validate('mqtt/cmd', message);
+      assert.deepEqual(message, { cmdId: res.body.cmdId, deviceId: dbDoor.deviceId, ...body });
+    });
+  }
+});
+
+test('POST command publishes only the command\'s own fields', async (t) => {
+  const cases = {
+    'stray keys': [{ ...setMode, led: true, note: 'x' }, { action: 'setMode', mode: setMode.mode }],
+    'stray limit key': [{ action: 'setLimits', limits: { openMaxSec: 45, color: 'red' } }, setLimits],
+  };
+  for (const [name, [body, expected]] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      ownBoth();
+      const res = await sendCommand(dbDoor.deviceId, body);
+      assert.deepEqual(payloadOf(published[0]), { cmdId: res.body.cmdId, deviceId: dbDoor.deviceId, ...expected });
+    });
+  }
+});
+
+test('POST command makes a new cmdId every time', async () => {
+  ownBoth();
+  const first = await sendCommand(dbDoor.deviceId, setMode);
+  const second = await sendCommand(dbDoor.deviceId, setMode);
+  assert.notEqual(first.body.cmdId, second.body.cmdId);
+});
+
+test('POST command refuses setLed while the node is in auto mode', async () => {
+  ownBoth('auto');
+  const res = await sendCommand(dbDoor.deviceId, setLed);
+  expectError(res, 409, 'auto_mode');
+  assert.deepEqual(res.body, autoMode);
+  assert.equal(published.length, 0);
+});
+
+test('POST command answers 502 and logs when the publish fails', async () => {
+  const log = mock.method(console, 'error', () => {});
+  ownBoth();
+  publishError = new Error('connect ETIMEDOUT');
+  expectError(await sendCommand(dbDoor.deviceId, setMode), 502, 'publish_failed');
+  assert.equal(log.mock.callCount(), 1);
 });

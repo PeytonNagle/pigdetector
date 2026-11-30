@@ -1,6 +1,6 @@
 # PigDetector API
 
-The HTTP API the web app uses to list and register nodes. This page covers `GET /nodes`, `POST /nodes` and `GET /nodes/{deviceId}/history`.
+The HTTP API the web app uses to list, register, rename and control nodes. This page covers `GET /nodes`, `POST /nodes`, `GET /nodes/{deviceId}`, `PATCH /nodes/{deviceId}`, `GET /nodes/{deviceId}/history` and `POST /nodes/{deviceId}/commands`.
 
 The contracts live in [`fixtures/schemas/api/`](../fixtures/schemas/api/), and every example below is copied from [`fixtures/api/`](../fixtures/api/). If this page and the fixtures disagree, the fixtures win.
 
@@ -39,13 +39,16 @@ Every other error uses one shape ([schema](../fixtures/schemas/api/errors/error.
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid_body` | The body is missing, isn't JSON, isn't an object, has no `deviceId`, or has a bad `name` |
+| 400 | `invalid_body` | The body is missing, isn't JSON, isn't an object, or breaks a rule of its route (see each route) |
 | 400 | `invalid_device_id` | `deviceId` isn't `pd-` plus 8 hex digits |
 | 400 | `invalid_query` | A history query parameter is out of range (see below) |
+| 400 | `invalid_command` | A command breaks its rules, or its limit doesn't fit the node's type |
 | 404 | `node_not_found` | The node isn't registered to your account |
 | 409 | `already_registered` | Some account already owns this node, whether yours or someone else's |
+| 409 | `auto_mode` | `setLed` while the node is in auto mode |
 | 422 | `node_not_seen` | The cloud has never received a message from this node |
 | 500 | `internal` | Something failed on the server. Retry later |
+| 502 | `publish_failed` | The command couldn't be handed to IoT Core. Retry |
 
 ## GET /nodes
 
@@ -191,6 +194,36 @@ Without a name, from [`register-request.no-name.json`](../fixtures/api/register-
 { "error": { "code": "invalid_device_id", "message": "deviceId must be pd- plus 8 hex digits" } }
 ```
 
+## GET /nodes/{deviceId}
+
+Returns one of your nodes, in the same shape as a `GET /nodes` item ([schema](../fixtures/schemas/api/node.schema.json)). Example: [`node.door.json`](../fixtures/api/node.door.json).
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$API_URL/nodes/pd-3f9a1c2b"
+```
+
+**Errors:** `400 invalid_device_id`, `404 node_not_found` when the node doesn't exist or belongs to another account, and `500 internal` when its stored state breaks the contract (logged as `invalid_node`, like `GET /nodes`).
+
+## PATCH /nodes/{deviceId}
+
+Changes a node's cloud settings and returns the updated node (`200`, same shape as `GET /nodes/{deviceId}`). Send only the fields you're changing. Limits are a command, not a setting (see below).
+
+**Request body** ([schema](../fixtures/schemas/api/update-request.schema.json)):
+
+| Field | Rules |
+|---|---|
+| `name` | Trimmed, then 1 to 40 characters |
+| `pigHours` | Door nodes only. `{start, end}`, each trimmed, then `HH:MM` in Phoenix time. May cross midnight; `start` and `end` must differ. Can't be cleared back to `null` |
+
+At least one field is required. Unknown fields are ignored. From [`update-request.door.json`](../fixtures/api/update-request.door.json):
+
+```bash
+curl -X PATCH -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{ "name": "Kitchen fridge door", "pigHours": { "start": "22:30", "end": "06:00" } }' "$API_URL/nodes/pd-3f9a1c2b"
+```
+
+**Errors:** `400 invalid_device_id`; `400 invalid_body` for a bad body, neither field, a bad name or time, `start` equal to `end`, or `pigHours` on a temp node; `404 node_not_found`.
+
 ## GET /nodes/{deviceId}/history
 
 Returns a node's stored readings, newest first. Readings are kept forever. Live and recovered readings are mixed; `source` tells them apart. The dashboard charts the last 15 minutes.
@@ -221,3 +254,50 @@ curl -H "Authorization: Bearer $TOKEN" "$API_URL/nodes/pd-8b21e4d0/history?from=
 No readings in range gives `{ "items": [] }`. Door items also carry `pig`: on an opening row (`door` is `open`, `openSec` is `0`) it's `true` if the opening fell inside the node's `pigHours`, otherwise `false`; on every other row it's `null` ([`history.door.json`](../fixtures/api/history.door.json)).
 
 **Errors:** `400 invalid_device_id`, `400 invalid_query`, and `404 node_not_found` when the node doesn't exist or belongs to another account.
+
+## POST /nodes/{deviceId}/commands
+
+Sends a command to a node through IoT Core (topic `pigdetector/{deviceId}/cmd`). `202` means sent, not done.
+
+**Request body** ([schema](../fixtures/schemas/api/command-request.schema.json)), one of:
+
+| `action` | Value | Example |
+|---|---|---|
+| `setMode` | `mode`: `auto` or `manual` | [`command-request.set-mode.json`](../fixtures/api/command-request.set-mode.json) |
+| `setLed` | `led`: `true` or `false`. Manual mode only | [`command-request.set-led.json`](../fixtures/api/command-request.set-led.json) |
+| `setLimits` | `limits.openMaxSec` (door, 5 to 600) or `limits.tempMaxC` (temp, -30 to 20) | [`command-request.limits.json`](../fixtures/api/command-request.limits.json) |
+
+Unknown fields are ignored and not sent to the node.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{ "action": "setLimits", "limits": { "openMaxSec": 45 } }' "$API_URL/nodes/pd-3f9a1c2b/commands"
+```
+
+**Response `202`** ([schema](../fixtures/schemas/api/command.schema.json)), from [`command.sent.json`](../fixtures/api/command.sent.json):
+
+```json
+{ "cmdId": "c-k3j9x2pq" }
+```
+
+**Waiting for the result.** The node answers with one state message whose `ack` is the `cmdId`; the next regular message (about 2 s later) has `ack: null` again. So poll history, not the node: every 1 s, `GET /nodes/{deviceId}/history?limit=10`, and look for the item whose `ack` equals `cmdId`. Give up after 10 s. `ackErr: null` means it worked; otherwise it's the node's reason:
+
+| `ackErr` | Meaning |
+|---|---|
+| `manual_mode_required` | `setLed` in auto mode |
+| `invalid_mode`, `invalid_led_value`, `invalid_temp_limit`, `invalid_open_limit` | The value was the wrong type |
+| `temp_limit_out_of_range`, `open_limit_out_of_range` | The limit was out of the node's range |
+| `invalid_json`, `unknown_action` | The node couldn't read the command (the API never sends these, so it's a firmware or BLE problem) |
+| `command_failed` | The node refused without a reason |
+
+No answer within 10 s usually means the node or gateway is offline: the command isn't queued, so send it again once the node is back. A poll costs 2 reads per second, so several tabs waiting at once may be throttled and get `500`.
+
+**Errors:**
+
+`409`, `setLed` while the node's latest state says `auto`. Send `setMode` `manual` and wait for its ack first. From [`error.auto-mode.json`](../fixtures/api/errors/error.auto-mode.json):
+
+```json
+{ "error": { "code": "auto_mode", "message": "setLed needs manual mode" } }
+```
+
+`400 invalid_command` for a body that breaks the rules above, including a limit for the other node type or both limits at once. `400 invalid_body` when the body isn't a JSON object. `400 invalid_device_id`, `404 node_not_found`, and `502 publish_failed` when IoT Core couldn't take the command (safe to retry).
