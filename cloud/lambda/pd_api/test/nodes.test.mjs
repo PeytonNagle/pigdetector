@@ -339,6 +339,7 @@ test('GET history rejects bad IDs and queries', async (t) => {
     'limit over 1000': [dbTemp.deviceId, { limit: '1001' }, 'invalid_query'],
     'openings not true or false': [dbDoor.deviceId, { openings: '1', from: '0', to: '1000' }, 'invalid_query'],
     'openings named like an object method': [dbDoor.deviceId, { openings: 'toString', from: '0', to: '1000' }, 'invalid_query'],
+    'bounds too large to be numbers': [dbDoor.deviceId, { openings: 'true', from: '9'.repeat(400), to: '9'.repeat(400) }, 'invalid_query'],
     'openings without from': [dbDoor.deviceId, { openings: 'true', to: '1000' }, 'invalid_query'],
     'openings without to': [dbDoor.deviceId, { openings: 'true', from: '0' }, 'invalid_query'],
     'openings over 12 hours': [dbDoor.deviceId, { openings: 'true', from: '0', to: String(12 * 3600 * 1000 + 1) }, 'invalid_query'],

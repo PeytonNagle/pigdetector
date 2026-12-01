@@ -119,7 +119,12 @@ function toHistoryItem({ deviceId: _id, type, v: _v, ...item }, pigHours) {
   return { ...item, pig: opening ? pigHours != null && inPigHours(item.ts, pigHours) : null };
 }
 
-const toInt = (value, fallback) => (value === undefined ? fallback : /^\d+$/.test(value) ? Number(value) : NaN);
+// Digits past Number's safe range would become Infinity or lose precision, so they count as invalid.
+function toInt(value, fallback) {
+  if (value === undefined) return fallback;
+  const n = /^\d+$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(n) ? n : NaN;
+}
 
 // Returns undefined for anything but true, false or absent.
 function toFlag(value) {
