@@ -18,6 +18,7 @@ import notSeen from '../../../../fixtures/api/errors/error.node-not-seen.json' w
 import dbHistoryDoor from '../../../../fixtures/db/history.door.json' with { type: 'json' };
 import apiHistoryDoor from '../../../../fixtures/api/history.door.json' with { type: 'json' };
 import apiHistoryTemp from '../../../../fixtures/api/history.temp.json' with { type: 'json' };
+import apiHistoryOpenings from '../../../../fixtures/api/history.openings.json' with { type: 'json' };
 import updateDoor from '../../../../fixtures/api/update-request.door.json' with { type: 'json' };
 import setMode from '../../../../fixtures/api/command-request.set-mode.json' with { type: 'json' };
 import setLed from '../../../../fixtures/api/command-request.set-led.json' with { type: 'json' };
@@ -34,6 +35,7 @@ const conditionFailed = () => new ConditionalCheckFailedException({ message: 'Th
 let nodes;
 let latest;
 let history;
+let historyPageSize;
 let sent;
 let writeError;
 let published;
@@ -43,6 +45,7 @@ beforeEach(() => {
   nodes = {};
   latest = {};
   history = [];
+  historyPageSize = Infinity;
   sent = [];
   writeError = null;
   published = [];
@@ -57,7 +60,11 @@ beforeEach(() => {
     if (command instanceof QueryCommand && input.TableName === 'pd_history') {
       const { ':d': d, ':from': from, ':to': to } = input.ExpressionAttributeValues;
       const rows = history.filter((h) => h.deviceId === d && h.ts >= from && h.ts <= to).sort((a, b) => b.ts - a.ts);
-      return { Items: rows.slice(0, input.Limit) };
+      const rest = input.ExclusiveStartKey ? rows.filter((h) => h.ts < input.ExclusiveStartKey.ts) : rows;
+      // Like DynamoDB, Limit and the page size count rows read, and the filter runs after the read.
+      const page = rest.slice(0, Math.min(input.Limit ?? Infinity, historyPageSize));
+      const Items = input.FilterExpression ? page.filter((h) => h.door === 'open' && h.openSec === 0) : page;
+      return { Items, LastEvaluatedKey: rest.length > page.length ? { deviceId: d, ts: page.at(-1).ts } : undefined };
     }
     if (command instanceof QueryCommand) {
       const sub = input.ExpressionAttributeValues[':sub'];
@@ -265,6 +272,39 @@ test('GET history gives a pig verdict only on door openings inside pig hours', a
   assert.equal((await getHistory(dbDoor.deviceId)).body.items[1].pig, false);
 });
 
+const doorRow = (ts, openSec, door = 'open') => ({ ...dbHistoryDoor, ts, door, openSec });
+const [openingNight, openingDay] = apiHistoryOpenings.items;
+
+test('GET history with openings=true returns only opening rows with a pig verdict', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  history = [
+    doorRow(openingNight.ts, 0),
+    doorRow(openingNight.ts + 5000, 5),
+    doorRow(openingNight.ts + 9000, 0, 'closed'),
+    doorRow(openingDay.ts, 0),
+  ];
+  const res = await getHistory(dbDoor.deviceId, { openings: 'true', from: String(openingDay.ts), to: String(openingNight.ts + 9000) });
+  validate('api/history', res.body);
+  assert.deepEqual(res.body, apiHistoryOpenings);
+});
+
+test('GET history with openings=true fills limit across pages of non-openings', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  const base = openingNight.ts;
+  history = [0, 1, 2, 3, 4, 5, 6].map((i) => doorRow(base - i * 1000, i % 3 === 0 ? 0 : i));
+  historyPageSize = 2;
+  const res = await getHistory(dbDoor.deviceId, { openings: 'true', from: String(base - 6000), to: String(base), limit: '2' });
+  assert.deepEqual(res.body.items.map((item) => item.ts), [base, base - 3000]);
+});
+
+test('GET history with openings=true rejects a temp node without reading history', async () => {
+  nodes = { [dbTemp.deviceId]: nodeTemp };
+  history = tempRows();
+  const res = await getHistory(dbTemp.deviceId, { openings: 'true', from: '0', to: '1000' });
+  expectError(res, 400, 'invalid_query');
+  assert.equal(sent.some((c) => c instanceof QueryCommand), false);
+});
+
 test('GET history applies from, to and limit', async () => {
   nodes = { [dbTemp.deviceId]: nodeTemp };
   history = tempRows();
@@ -272,6 +312,7 @@ test('GET history applies from, to and limit', async () => {
   assert.deepEqual((await getHistory(dbTemp.deviceId, { limit: '1' })).body.items, [newest]);
   assert.deepEqual((await getHistory(dbTemp.deviceId, { to: String(oldest.ts) })).body.items, [oldest]);
   assert.deepEqual((await getHistory(dbTemp.deviceId, { from: String(newest.ts + 1) })).body, { items: [] });
+  assert.deepEqual((await getHistory(dbTemp.deviceId, { openings: 'false' })).body.items, [newest, oldest]);
 });
 
 test('GET history hides nodes the caller doesn\'t own', async (t) => {
@@ -296,6 +337,11 @@ test('GET history rejects bad IDs and queries', async (t) => {
     'from after to': [dbTemp.deviceId, { from: '10', to: '5' }, 'invalid_query'],
     'limit 0': [dbTemp.deviceId, { limit: '0' }, 'invalid_query'],
     'limit over 1000': [dbTemp.deviceId, { limit: '1001' }, 'invalid_query'],
+    'openings not true or false': [dbDoor.deviceId, { openings: '1', from: '0', to: '1000' }, 'invalid_query'],
+    'openings named like an object method': [dbDoor.deviceId, { openings: 'toString', from: '0', to: '1000' }, 'invalid_query'],
+    'openings without from': [dbDoor.deviceId, { openings: 'true', to: '1000' }, 'invalid_query'],
+    'openings without to': [dbDoor.deviceId, { openings: 'true', from: '0' }, 'invalid_query'],
+    'openings over 12 hours': [dbDoor.deviceId, { openings: 'true', from: '0', to: String(12 * 3600 * 1000 + 1) }, 'invalid_query'],
   };
   for (const [name, [deviceId, query, code]] of Object.entries(cases)) {
     await t.test(name, async () => {
