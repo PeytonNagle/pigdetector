@@ -40,6 +40,7 @@ pigdetector/
 ├── test/              checks fixtures/ against the schemas (npm test)
 ├── docs/
 │   ├── api.md         REST API reference
+│   ├── local-testing.md  run everything on your laptop
 │   └── setup.md       setup and deploy steps
 └── .githooks/         pre-commit secret scan
 ```
@@ -48,7 +49,8 @@ pigdetector/
 
 1. Install Node 22 (`nvm use` reads `.nvmrc`) and gitleaks (`brew install gitleaks`).
 2. Run `npm install` at the repo root. This turns on the pre-commit hook that blocks keys and certificates.
-3. See your folder's README for the rest.
+3. To try the app without AWS, follow [docs/local-testing.md](docs/local-testing.md).
+4. See your folder's README for the rest.
 
 ## IoT (Wonhee)
 
@@ -85,7 +87,7 @@ None of these are secrets. Read them live with `aws cloudformation describe-stac
 
 ## Frontend (Nisha)
 
-See [web/README.md](web/README.md).
+See [web/README.md](web/README.md). To run the page against fake data on your laptop, see [docs/local-testing.md](docs/local-testing.md).
 
 ## Secrets
 

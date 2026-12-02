@@ -1,0 +1,6 @@
+{
+  "devices": [
+    { "deviceId": "pd-3f9a1c2b", "type": "door", "lastSeen": 1763164800123, "online": true },
+    { "deviceId": "pd-8b21e4d0", "type": "temp", "lastSeen": 1763164802456, "online": true }
+  ]
+}

@@ -1,6 +1,6 @@
 # PigDetector API
 
-The HTTP API the web app uses to list and register nodes. This page covers `GET /nodes`, `POST /nodes` and `GET /nodes/{deviceId}/history`.
+The HTTP API the web app uses to list and register nodes. This page covers `GET /nodes`, `GET /nodes/available`, `POST /nodes`, `DELETE /nodes/{deviceId}` and `GET /nodes/{deviceId}/history`.
 
 The contracts live in [`fixtures/schemas/api/`](../fixtures/schemas/api/), and every example below is copied from [`fixtures/api/`](../fixtures/api/). If this page and the fixtures disagree, the fixtures win.
 
@@ -121,7 +121,45 @@ Node fields ([schema](../fixtures/schemas/api/node.schema.json)):
 
 A node whose stored data doesn't fit this shape is left out of the list, not returned half-broken. That happens if a node was re-flashed as the other type, or if its latest state was deleted. The Lambda logs `invalid_node` and the `pd-api-invalid-nodes` alarm emails `pd-alerts`.
 
-`type` is fixed when the node is registered. To change a node's type, delete its item from `pd_nodes` and register it again.
+`type` is fixed when the node is registered. To change a node's type, unclaim the node (`DELETE /nodes/{deviceId}`) and register it again.
+
+## GET /nodes/available
+
+Lists the nodes the cloud has heard from that no account has registered yet, so a new user can pick theirs instead of typing an ID. The dashboard calls it once when the user clicks **Show available devices**, then registers each box the user ticked with `POST /nodes`. It is not polled.
+
+A node is listed when it has sent at least one message and no account owns it. A node whose last message `POST /nodes` would refuse (invalid, or both door and temp fields) is left out, so every listed ID can be registered. The list is every unclaimed node, not only the caller's, because ownership is first come, first served. Oldest device ID first.
+
+**Request:** no parameters or body.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" "$API_URL/nodes/available"
+```
+
+**Response `200`** ([schema](../fixtures/schemas/api/available.schema.json)), from [`available.two-devices.json`](../fixtures/api/available.two-devices.json):
+
+```json
+{
+  "devices": [
+    { "deviceId": "pd-3f9a1c2b", "type": "door", "lastSeen": 1763164800123, "online": true },
+    { "deviceId": "pd-8b21e4d0", "type": "temp", "lastSeen": 1763164802456, "online": true }
+  ]
+}
+```
+
+Nothing waiting gives an empty list, never a 404 ([`available.none.json`](../fixtures/api/available.none.json)):
+
+```json
+{ "devices": [] }
+```
+
+| Field | Meaning |
+|---|---|
+| `deviceId` | `pd-` plus 8 lowercase hex digits |
+| `type` | `door` or `temp`, from the node's latest message |
+| `lastSeen` | `ts` of the node's latest message |
+| `online` | `true` if `lastSeen` is less than 20 s old |
+
+Another user can claim a listed node before you do, so `POST /nodes` can still answer `409 already_registered`. The route scans `pd_latest`, which is fine for a handful of nodes; index unclaimed nodes if the fleet grows.
 
 ## POST /nodes
 
@@ -190,6 +228,24 @@ Without a name, from [`register-request.no-name.json`](../fixtures/api/register-
 ```json
 { "error": { "code": "invalid_device_id", "message": "deviceId must be pd- plus 8 hex digits" } }
 ```
+
+## DELETE /nodes/{deviceId}
+
+Unclaims one of the signed-in user's nodes. The node leaves the user's dashboard and shows up in [`GET /nodes/available`](#get-nodesavailable) again, so any account can register it, including this one.
+
+**Request:** no body.
+
+```bash
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "$API_URL/nodes/pd-8b21e4d0"
+```
+
+**Response `204`**, no body.
+
+Only the node's row in `pd_nodes` is deleted. Its readings (`pd_latest`, `pd_history`) stay, keyed by `deviceId`. That has two effects: the node is claimable again at once, and **the next owner can read the readings the previous owner's node recorded** through `GET /nodes/{deviceId}/history`. Tell users that before they hand a node on.
+
+A `GET /nodes` right after a delete can still list the node for a moment, so the dashboard drops it from its own list directly (like it does after a register).
+
+**Errors:** `400 invalid_device_id`, and `404 node_not_found` when the node isn't registered or belongs to another account (the two look the same).
 
 ## GET /nodes/{deviceId}/history
 

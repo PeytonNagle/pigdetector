@@ -1,5 +1,5 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, paginateQuery, paginateScan } from '@aws-sdk/lib-dynamodb';
 import { validate } from './lib/schemas.mjs';
 
 const NODES = 'pd_nodes';
@@ -31,12 +31,13 @@ function toApiNode({ deviceId, name, type, createdAt, pigHours }, latest, now) {
 
 // A node whose stored state breaks the contract (e.g. re-flashed as the other type) is left out
 // so it can't blank the dashboard; the log line feeds the ApiInvalidNode alarm.
-function isValidNode(node) {
+// quiet skips the log line, for callers that only want to know whether a node could be shown.
+function isValidNode(node, { quiet = false } = {}) {
   try {
     validate('api/node', node);
     return true;
   } catch (err) {
-    console.error(JSON.stringify({ event: 'invalid_node', deviceId: node.deviceId, reason: err.message }));
+    if (!quiet) console.error(JSON.stringify({ event: 'invalid_node', deviceId: node.deviceId, reason: err.message }));
     return false;
   }
 }
@@ -53,6 +54,22 @@ async function listNodes(sub) {
   const now = Date.now();
   const nodes = owned.map((node, i) => toApiNode(node, latests[i], now));
   return reply(200, { nodes: nodes.filter(isValidNode).sort((a, b) => a.createdAt - b.createdAt) });
+}
+
+// Nodes that have reported (a pd_latest row) but that no account has registered yet. A device whose
+// last message POST /nodes would refuse is left out, so every ID listed can be registered. Quiet
+// about those: an unclaimed device with bad data is not a broken registered node, so no alarm.
+async function listAvailable() {
+  const reported = [];
+  for await (const page of paginateScan({ client: db }, { TableName: LATEST })) reported.push(...page.Items);
+  const owners = await Promise.all(reported.map(({ deviceId }) => db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))));
+  const now = Date.now();
+  const devices = reported
+    .filter((latest, i) => !owners[i].Item)
+    .filter((latest) => isValidNode(toApiNode({ deviceId: latest.deviceId, name: latest.deviceId, type: latest.type, createdAt: now, pigHours: null }, latest, now), { quiet: true }))
+    .map((latest) => ({ deviceId: latest.deviceId, type: latest.type, lastSeen: latest.ts, online: now - latest.ts < ONLINE_MS }))
+    .sort((a, b) => a.deviceId.localeCompare(b.deviceId));
+  return reply(200, { devices });
 }
 
 // Returns the error response instead of throwing, so a bad body stays a 400 rather than the handler's 500.
@@ -97,6 +114,26 @@ async function registerNode(sub, event) {
   return reply(201, apiNode);
 }
 
+// Unclaims a node. One conditional delete, so it can only remove the caller's own node and a node
+// that is someone else's reads as not found. The pd_latest and pd_history rows stay, so the node
+// shows up in GET /nodes/available again straight away.
+async function unregisterNode(sub, event) {
+  const deviceId = event.pathParameters?.deviceId;
+  if (!/^pd-[0-9a-f]{8}$/.test(deviceId ?? '')) return fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
+  try {
+    await db.send(new DeleteCommand({
+      TableName: NODES,
+      Key: { deviceId },
+      ConditionExpression: 'ownerSub = :sub',
+      ExpressionAttributeValues: { ':sub': sub },
+    }));
+  } catch (err) {
+    if (err.name === 'ConditionalCheckFailedException') return fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+    throw err;
+  }
+  return { statusCode: 204 };
+}
+
 // Phoenix has no DST, so a fixed UTC-7 offset is exact. The window may cross midnight.
 function inPigHours(ts, { start, end }) {
   const d = new Date(ts + PHOENIX_OFFSET_MS);
@@ -139,7 +176,7 @@ async function getHistory(sub, event) {
   return reply(200, { items: Items.map((item) => toHistoryItem(item, node.pigHours)) });
 }
 
-const routes = { 'GET /nodes': listNodes, 'POST /nodes': registerNode, 'GET /nodes/{deviceId}/history': getHistory };
+const routes = { 'GET /nodes': listNodes, 'GET /nodes/available': listAvailable, 'POST /nodes': registerNode, 'DELETE /nodes/{deviceId}': unregisterNode, 'GET /nodes/{deviceId}/history': getHistory };
 
 export async function handler(event) {
   try {

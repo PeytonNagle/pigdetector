@@ -90,7 +90,7 @@ Resources:
       CorsConfiguration:
         AllowOrigins: [!Ref SiteUrl, !Ref LocalUrl]
         AllowHeaders: [authorization, content-type]
-        AllowMethods: [GET, POST]
+        AllowMethods: [GET, POST, DELETE]
         MaxAge: 600
 
   ApiFunction:
@@ -113,6 +113,12 @@ Resources:
         RegisterNode:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /nodes }
+        AvailableNodes:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: GET, Path: /nodes/available }
+        DeleteNode:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: DELETE, Path: "/nodes/{deviceId}" }
         NodeHistory:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: GET, Path: "/nodes/{deviceId}/history" }
@@ -122,13 +128,14 @@ Resources:
               Action: dynamodb:Query
               Resource: !Sub ${NodesTable.Arn}/index/byOwner
             - Effect: Allow
-              Action: [dynamodb:PutItem, dynamodb:GetItem]
+              Action: [dynamodb:PutItem, dynamodb:GetItem, dynamodb:DeleteItem]
               Resource: !GetAtt NodesTable.Arn
             - Effect: Allow
               Action: dynamodb:Query
               Resource: !GetAtt HistoryTable.Arn
             - Effect: Allow
-              Action: dynamodb:GetItem
+              # Scan lists the nodes that have reported, for GET /nodes/available.
+              Action: [dynamodb:GetItem, dynamodb:Scan]
               Resource: !GetAtt LatestTable.Arn
     Metadata:
       BuildMethod: esbuild

@@ -6,7 +6,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test 'test/**/*.test.mjs'"
+    "test": "node --test 'test/**/*.test.mjs'",
+    "local": "node local/server.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-dynamodb": "3.1161.0",
