@@ -138,6 +138,9 @@ Resources:
         SendCommand:
           Type: HttpApi
           Properties: { ApiId: !Ref HttpApi, Method: POST, Path: "/nodes/{deviceId}/commands" }
+        Assistant:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Method: POST, Path: /assistant }
       Policies:
         - Statement:
             - Effect: Allow
@@ -157,6 +160,15 @@ Resources:
             - Effect: Allow
               Action: iot:Publish
               Resource: !Sub arn:aws:iot:${AWS::Region}:${AWS::AccountId}:topic/pigdetector/pd-*/cmd
+            - Effect: Allow
+              # The us. profile may serve a request from any of its four Regions, so each needs the model ARN.
+              Action: bedrock:InvokeModel
+              Resource:
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/us.amazon.nova-2-lite-v1:0
+                - arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-2-lite-v1:0
+                - arn:aws:bedrock:us-east-2::foundation-model/amazon.nova-2-lite-v1:0
+                - arn:aws:bedrock:us-west-1::foundation-model/amazon.nova-2-lite-v1:0
+                - arn:aws:bedrock:us-west-2::foundation-model/amazon.nova-2-lite-v1:0
     Metadata:
       BuildMethod: esbuild
       BuildProperties:

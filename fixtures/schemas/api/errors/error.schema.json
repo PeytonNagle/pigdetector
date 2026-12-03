@@ -18,6 +18,7 @@
             "invalid_command",
             "auto_mode",
             "publish_failed",
+            "assistant_unavailable",
             "invalid_query",
             "internal"
           ]

@@ -2,7 +2,7 @@
 
 ## AWS
 
-Everything runs in one project Region, `us-west-1`.
+Everything runs in one project Region, `us-west-1`, with one exception: `POST /assistant` calls Amazon Nova 2 Lite on Bedrock through the `us.` inference profile, which may process a request in us-east-1, us-east-2 or us-west-2. The request holds the caller's node state and recent readings; nothing is stored outside `us-west-1`.
 
 | Stack | What it holds | Deployed by |
 |---|---|---|

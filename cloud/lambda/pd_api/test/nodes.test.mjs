@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { IoTDataPlaneClient } from '@aws-sdk/client-iot-data-plane';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 import { handler } from '../index.mjs';
 import { validate } from '../lib/schemas.mjs';
 import dbDoor from '../../../../fixtures/db/node.door.json' with { type: 'json' };
@@ -42,6 +43,8 @@ let sent;
 let writeError;
 let published;
 let publishError;
+let bedrockSent;
+let bedrockReply;
 
 beforeEach(() => {
   nodes = {};
@@ -52,6 +55,8 @@ beforeEach(() => {
   writeError = null;
   published = [];
   publishError = null;
+  bedrockSent = [];
+  bedrockReply = async () => ({ output: { message: { content: [{ text: 'The door opened twice.' }] } } });
   // Hooks also run around subtests, inside a test whose mocks are still on.
   mock.restoreAll();
   mock.timers.reset();
@@ -101,6 +106,10 @@ beforeEach(() => {
     if (publishError) throw publishError;
     published.push(command.input);
     return {};
+  });
+  mock.method(BedrockRuntimeClient.prototype, 'send', async (command, options) => {
+    bedrockSent.push({ input: command.input, options });
+    return bedrockReply(command);
   });
 });
 
@@ -680,4 +689,83 @@ test('POST command answers 502 and logs when the publish fails', async () => {
   publishError = new Error('connect ETIMEDOUT');
   expectError(await sendCommand(dbDoor.deviceId, setMode), 502, 'publish_failed');
   assert.equal(log.mock.callCount(), 1);
+});
+
+const ask = (question, extra) => call('POST /assistant', { question }, extra);
+// The data block is the JSON the model is shown; tests read it back from the Bedrock request.
+const dataSent = () => JSON.parse(/<data>\n([\s\S]*)\n<\/data>/.exec(bedrockSent.at(-1).input.messages[0].content[0].text)[1]);
+// Phoenix has no DST, so local time is UTC-7.
+const phoenix = (day, hour, minute) => Date.UTC(2025, 10, day, hour + 7, minute);
+
+test('POST /assistant shows the model only the caller\'s nodes and readings from the last hour since they registered', async () => {
+  const stranger = 'pd-99999999';
+  nodes = {
+    [dbDoor.deviceId]: dbDoor,
+    [dbTemp.deviceId]: { ...nodeTemp, createdAt: NOW - 1800000 },
+    [stranger]: { ...nodeTemp, deviceId: stranger, ownerSub: OTHER_SUB },
+  };
+  latest = { [dbDoor.deviceId]: latestDoor, [dbTemp.deviceId]: latestTemp, [stranger]: { ...latestTemp, deviceId: stranger } };
+  const row = (deviceId, minutesAgo, tempC) => ({ ...latestTemp, deviceId, ts: NOW - minutesAgo * 60000, tempC });
+  history = [
+    row(dbTemp.deviceId, 10, 4), row(dbTemp.deviceId, 5, 5), row(dbTemp.deviceId, 1, 6),
+    row(dbTemp.deviceId, 120, 99),
+    row(dbTemp.deviceId, 3, null),
+    row(dbTemp.deviceId, 40, 77),
+    row(stranger, 5, 55),
+  ];
+  const res = await ask('How warm is it?');
+  assert.equal(res.status, 200);
+  const { nodes: shown } = dataSent();
+  assert.deepEqual(shown.map((n) => n.deviceId).sort(), [dbDoor.deviceId, dbTemp.deviceId].sort());
+  const temp = shown.find((n) => n.deviceId === dbTemp.deviceId);
+  assert.deepEqual({ count: temp.lastHour.count, minC: temp.lastHour.minC, maxC: temp.lastHour.maxC, meanC: temp.lastHour.meanC }, { count: 3, minC: 4, maxC: 6, meanC: 5 });
+  assert.equal(bedrockSent[0].input.toolConfig, undefined);
+});
+
+test('POST /assistant answers with the model\'s text and only the caller\'s node ids it mentions', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor, [dbTemp.deviceId]: nodeTemp };
+  latest = { [dbDoor.deviceId]: latestDoor, [dbTemp.deviceId]: latestTemp };
+  bedrockReply = async () => ({ output: { message: { content: [{ text: `${dbDoor.deviceId} is open. pd-99999999 is not yours.` }] } } });
+  const res = await ask('What is open?');
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, { answer: `${dbDoor.deviceId} is open. pd-99999999 is not yours.`, devices: [dbDoor.deviceId], model: 'us.amazon.nova-2-lite-v1:0' });
+});
+
+test('POST /assistant rejects a missing, empty or over-long question without calling the model', async (t) => {
+  const cases = { missing: {}, empty: { question: '   ' }, 'not a string': { question: 7 }, 'too long': { question: 'x'.repeat(501) } };
+  for (const [name, body] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      expectError(await call('POST /assistant', body), 400, 'invalid_body');
+      assert.equal(bedrockSent.length, 0);
+    });
+  }
+});
+
+test('POST /assistant counts door openings in the right day-part window', async (t) => {
+  const cases = {
+    'overnight to morning': {
+      now: phoenix(15, 8, 0),
+      openings: [[14, 20, 0], [14, 23, 59], [15, 0, 0], [15, 3, 59], [15, 4, 0], [15, 5, 59], [15, 6, 0], [15, 7, 0]],
+      expected: { midnight_snack: [2, 2], night: [4, 2], breakfast: [2, 0] },
+      notCovered: ['snack', 'lunch', 'dinner'],
+    },
+    'daytime': {
+      now: phoenix(15, 20, 0),
+      openings: [[15, 8, 59], [15, 9, 0], [15, 10, 59], [15, 11, 0], [15, 13, 59], [15, 14, 0], [15, 16, 59], [15, 17, 0], [15, 19, 59]],
+      expected: { night: [0, 0], breakfast: [1, 0], snack: [4, 0], lunch: [2, 0], dinner: [2, 0] },
+      notCovered: ['midnight_snack'],
+    },
+  };
+  for (const [name, { now, openings, expected, notCovered }] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      mock.timers.setTime(now);
+      nodes = { [dbDoor.deviceId]: dbDoor };
+      latest = { [dbDoor.deviceId]: latestDoor };
+      history = [...openings.map(([d, h, m]) => doorRow(phoenix(d, h, m), 0)), doorRow(now - 3600000, 5), doorRow(now - 60000, 0, 'closed')];
+      await ask('When do the pigs visit?');
+      const { windows, windowsNotCovered } = dataSent().nodes[0];
+      assert.deepEqual(Object.fromEntries(Object.entries(windows).map(([k, v]) => [k, [v.openings, v.pig]])), expected);
+      assert.deepEqual(windowsNotCovered, notCovered);
+    });
+  }
 });
