@@ -9,6 +9,20 @@ const LOGOUT_URI = `${location.origin}/index.html`;
 const POLL_MS = 5000;
 const CHART_WINDOW_MS = 15 * 60 * 1000;
 const CHART = { w: 600, h: 160, pad: 4 };
+const VISITS_SPAN_MS = 12 * 3600 * 1000; // the most GET /history?openings=true allows
+// Each refresh reads every history row in 12 h, so it runs far less often than the 5 s poll.
+const VISITS_REFRESH_MS = 60 * 1000;
+const VISITS_LIMIT = 1000;
+const PHOENIX_OFFSET_MS = -7 * 3600 * 1000; // Phoenix has no DST, as in pd_api inPigHours
+// No gaps or overlaps, so every timestamp lands in exactly one window.
+const WINDOWS = [
+  { name: 'midnight_snack', label: 'Midnight snack', ranges: [['00:00', '04:00']] },
+  { name: 'night', label: 'Night', ranges: [['04:00', '06:00'], ['20:00', '24:00']] },
+  { name: 'breakfast', label: 'Breakfast', ranges: [['06:00', '09:00']] },
+  { name: 'snack', label: 'Snack', ranges: [['09:00', '11:00'], ['14:00', '17:00']] },
+  { name: 'lunch', label: 'Lunch', ranges: [['11:00', '14:00']] },
+  { name: 'dinner', label: 'Dinner', ranges: [['17:00', '20:00']] },
+];
 
 const REGISTER_ERRORS = {
   invalid_device_id: 'Device ID must be pd- plus 8 hex digits.',
@@ -20,6 +34,9 @@ const REGISTER_ERRORS = {
 const $ = (id) => document.getElementById(id);
 let nodes = [];
 let histories = {};
+const visits = {};
+const visitsTriedAt = {}; // failed reads wait too, so a throttled API isn't hit every poll
+const visitsFailed = new Set(); // kept until a read works, since retries are a minute apart
 let pollTimer = null;
 let available = [];
 const removed = new Map(); // deviceId -> until when GET /nodes may still list it
@@ -147,6 +164,7 @@ function render() {
     remove.addEventListener('click', () => removeNode(node));
     head.append(Object.assign(document.createElement('h2'), { textContent: node.name }), remove);
     card.append(head, dl, chart(node));
+    if (node.type === 'door') card.append(visitsTable(node));
     list.append(card);
   }
 }
@@ -190,6 +208,73 @@ function chart(node) {
   return wrap;
 }
 
+function phoenixWindow(ts) {
+  const d = new Date(ts + PHOENIX_OFFSET_MS);
+  const hhmm = `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+  return WINDOWS.find((w) => w.ranges.some(([start, end]) => hhmm >= start && hhmm < end));
+}
+
+// A window the span never touches gets null, so it reads "no data" rather than 0.
+function countByWindow(items, from, to) {
+  const counts = Object.fromEntries(WINDOWS.map((w) => [w.name, null]));
+  for (let ts = from; ts < to; ts += 60000) counts[phoenixWindow(ts).name] ??= { openings: 0, pig: 0 };
+  for (const item of items) {
+    const count = (counts[phoenixWindow(item.ts).name] ??= { openings: 0, pig: 0 });
+    count.openings += 1;
+    if (item.pig) count.pig += 1;
+  }
+  return counts;
+}
+
+function visitsTable(node) {
+  const box = Object.assign(document.createElement('section'), { className: 'visits' });
+  box.append(Object.assign(document.createElement('h3'), { textContent: 'Pig visits by time of day' }));
+  const data = visits[node.deviceId];
+  if (!data) {
+    const text = visitsFailed.has(node.deviceId) ? "Couldn't load pig visits. Retrying every minute." : 'Loading pig visits…';
+    box.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: text }));
+    return box;
+  }
+  const truncated = data.items.length >= VISITS_LIMIT;
+  // The API returns nothing from before registration, and only the newest openings past the limit.
+  const from = Math.max(data.from, node.createdAt ?? 0, truncated ? data.items.at(-1).ts : 0);
+  const counts = countByWindow(data.items, from, data.to);
+  const max = Math.max(0, ...Object.values(counts).map((c) => c?.openings ?? 0));
+  const table = document.createElement('table');
+  const head = table.createTHead().insertRow();
+  for (const title of ['Window', 'Local time', 'Openings', 'Pig visits', '']) {
+    head.append(Object.assign(document.createElement('th'), { textContent: title, scope: 'col' }));
+  }
+  const body = table.createTBody();
+  for (const w of WINDOWS) {
+    const count = counts[w.name];
+    const row = body.insertRow();
+    row.insertCell().textContent = w.label;
+    row.insertCell().textContent = w.ranges.map(([start, end]) => `${start}–${end}`).join(', ');
+    if (!count) {
+      Object.assign(row.insertCell(), { colSpan: 3, className: 'muted', textContent: 'no data' });
+      continue;
+    }
+    row.insertCell().textContent = count.openings;
+    row.insertCell().textContent = count.pig;
+    const bar = Object.assign(document.createElement('div'), { className: 'visit-bar' });
+    bar.style.width = `${max ? (count.openings / max) * 100 : 0}%`;
+    const pig = Object.assign(document.createElement('div'), { className: 'pig' });
+    pig.style.width = `${count.openings ? (count.pig / count.openings) * 100 : 0}%`;
+    bar.append(pig);
+    const cell = row.insertCell();
+    cell.className = 'bar-cell';
+    cell.setAttribute('aria-hidden', 'true');
+    cell.append(bar);
+  }
+  const time = (ts) => new Date(ts).toLocaleTimeString([], { timeZone: 'America/Phoenix', hour: 'numeric', minute: '2-digit' });
+  const note = Object.assign(document.createElement('p'), { className: 'muted' });
+  note.textContent = `Last 12 hours (${time(data.from)} – ${time(data.to)}), Phoenix time. Dark bar: pig visits; light: other openings.`
+    + (truncated ? ` Only the newest ${VISITS_LIMIT} openings are counted.` : '');
+  box.append(table, note);
+  return box;
+}
+
 // A failed history read leaves that node's last chart in place; the status line reports it.
 async function loadHistories() {
   const from = Date.now() - CHART_WINDOW_MS;
@@ -207,15 +292,45 @@ async function loadHistories() {
   return failed;
 }
 
+// Like loadHistories: a failed read keeps that node's last table, and the status line names the node.
+// Not awaited by poll, so a slow 12 h read doesn't hold back the live cards.
+async function loadVisits() {
+  const to = Date.now();
+  const from = to - VISITS_SPAN_MS;
+  const list = nodes.filter((n) => n.type === 'door' && (visitsTriedAt[n.deviceId] ?? 0) <= to - VISITS_REFRESH_MS);
+  for (const n of list) visitsTriedAt[n.deviceId] = to;
+  const results = await Promise.allSettled(
+    list.map((n) => api('GET', `/nodes/${n.deviceId}/history?openings=true&from=${from}&to=${to}&limit=${VISITS_LIMIT}`)),
+  );
+  results.forEach((r, i) => {
+    const id = list[i].deviceId;
+    if (r.reason instanceof SignedOut) throw r.reason;
+    if (!nodes.some((n) => n.deviceId === id)) return; // removed while the read was in flight
+    if (r.status === 'rejected') {
+      visitsFailed.add(id);
+    } else {
+      visits[id] = { from, to, items: r.value.items };
+      visitsFailed.delete(id);
+    }
+  });
+  if (list.length) render();
+}
+
 async function poll() {
   try {
     // A GET right after a delete can still list the node, so hide it for a while.
     for (const [id, until] of removed) if (until < Date.now()) removed.delete(id);
     nodes = (await api('GET', '/nodes')).nodes.filter((n) => !removed.has(n.deviceId));
+    loadVisits().catch((err) => {
+      if (err instanceof SignedOut) signOutLocally('Your session expired. Log in again.');
+      else $('status').textContent = `Couldn't show pig visits: ${err.message}`;
+    });
     const failed = await loadHistories();
     render();
+    const noVisits = nodes.filter((n) => visitsFailed.has(n.deviceId)).map((n) => n.name);
     $('status').textContent = `Updated ${new Date().toLocaleTimeString()}`
-      + (failed.length ? ` · couldn't load history for ${failed.join(', ')}` : '');
+      + (failed.length ? ` · couldn't load history for ${failed.join(', ')}` : '')
+      + (noVisits.length ? ` · couldn't load pig visits for ${noVisits.join(', ')}` : '');
   } catch (err) {
     if (err instanceof SignedOut) return signOutLocally('Your session expired. Log in again.');
     $('status').textContent = `Couldn't load nodes: ${err.message}`;
@@ -240,6 +355,9 @@ async function removeNode(node) {
   removed.set(node.deviceId, Date.now() + 30000);
   nodes = nodes.filter((n) => n.deviceId !== node.deviceId);
   delete histories[node.deviceId];
+  delete visits[node.deviceId];
+  delete visitsTriedAt[node.deviceId];
+  visitsFailed.delete(node.deviceId);
   render();
   $('registerStatus').textContent = `Removed ${node.deviceId}. It's available to add again.`;
   if (!$('available').hidden) refreshAvailable();

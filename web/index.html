@@ -31,6 +31,15 @@
     .chart .series { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
     .chart .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
     .chart figcaption { font-size: 14px; margin-top: 4px; }
+    .visits { margin-top: 12px; border: 1px dashed var(--line); border-radius: 8px; padding: 12px; }
+    .visits h3 { margin: 0 0 8px; font-size: 16px; }
+    .visits table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    .visits th { color: var(--muted); font-weight: normal; text-align: left; }
+    .visits th, .visits td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); }
+    .visits p { font-size: 14px; margin: 8px 0 0; }
+    .visits .bar-cell { width: 30%; }
+    .visit-bar { height: 10px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 25%, transparent); overflow: hidden; }
+    .visit-bar .pig { height: 100%; background: var(--accent); }
     .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
     .card-head h2 { margin: 0; }
     .danger { background: none; color: var(--accent); border: 1px solid var(--accent); padding: 4px 12px; }
