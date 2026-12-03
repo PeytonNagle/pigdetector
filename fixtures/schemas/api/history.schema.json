@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://schemas.pigdetector.invalid/api/history.schema.json",
   "title": "History (response)",
-  "description": "GET /nodes/{deviceId}/history?from=&to=&limit=&openings=. Newest first, live and recovered mixed; { items: [] } when no rows are in range.",
+  "description": "GET /nodes/{deviceId}/history?from=&to=&limit=&openings=. Newest first, live and recovered mixed; { items: [] } when no rows are in range. With openings=true, only door opening rows.",
   "type": "object",
   "properties": {
     "items": {

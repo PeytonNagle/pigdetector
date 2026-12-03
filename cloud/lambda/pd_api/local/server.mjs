@@ -44,7 +44,9 @@ DynamoDBDocumentClient.prototype.send = async function send(command) {
   if (command instanceof QueryCommand) {
     const values = input.ExpressionAttributeValues;
     if (input.TableName === 'pd_history') {
-      const rows = tables.pd_history.filter((h) => h.deviceId === values[':d'] && h.ts >= values[':from'] && h.ts <= values[':to']);
+      const openingsOnly = input.FilterExpression !== undefined;
+      const rows = tables.pd_history.filter((h) => h.deviceId === values[':d'] && h.ts >= values[':from'] && h.ts <= values[':to']
+        && (!openingsOnly || (h.door === 'open' && h.openSec === 0)));
       return { Items: structuredClone(rows.sort((a, b) => b.ts - a.ts).slice(0, input.Limit)) };
     }
     return { Items: structuredClone([...tables.pd_nodes.values()].filter((n) => n.ownerSub === values[':sub'])) };

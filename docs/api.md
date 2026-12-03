@@ -291,6 +291,7 @@ Returns a node's stored readings, newest first. Readings are kept forever. Live 
 | `from` | `0` | Earliest `ts` to include, ms |
 | `to` | no limit | Latest `ts` to include, ms. Must be at least `from` |
 | `limit` | `300` | 1 to 1000 readings |
+| `openings` | `false` | `true` or `false`. With `true`, only door opening rows come back (the pig log), and `limit` counts those rows. Door nodes only. `from` and `to` are then required and at most 12 hours apart |
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" "$API_URL/nodes/pd-8b21e4d0/history?from=1763164000000&limit=100"
@@ -309,7 +310,9 @@ curl -H "Authorization: Bearer $TOKEN" "$API_URL/nodes/pd-8b21e4d0/history?from=
 
 No readings in range gives `{ "items": [] }`. Door items also carry `pig`: on an opening row (`door` is `open`, `openSec` is `0`) it's `true` if the opening fell inside the node's `pigHours`, otherwise `false`; on every other row it's `null` ([`history.door.json`](../fixtures/api/history.door.json)).
 
-**Errors:** `400 invalid_device_id`, `400 invalid_query`, and `404 node_not_found` when the node doesn't exist or belongs to another account.
+With `openings=true` every row is an opening, so `pig` is `true` or `false`, never `null` ([`history.openings.json`](../fixtures/api/history.openings.json)). A pig window that crosses midnight is one `from`/`to` range, for example 18:00 to 06:00. The cloud reads every row in the range to find the openings. The 12-hour limit bounds the time span, not the number of rows read, so a dense window can exceed the table's 5 RCU read capacity and the request may be throttled and get `500`.
+
+**Errors:** `400 invalid_device_id`; `400 invalid_query` for a bad parameter, `openings=true` without `from` and `to`, a span over 12 hours, or `openings=true` on a temp node; `404 node_not_found` when the node doesn't exist or belongs to another account.
 
 ## POST /nodes/{deviceId}/commands
 

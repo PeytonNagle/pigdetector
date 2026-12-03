@@ -9,6 +9,7 @@ const LATEST = 'pd_latest';
 const HISTORY = 'pd_history';
 const HISTORY_LIMIT = 300;
 const HISTORY_MAX = 1000;
+const OPENINGS_SPAN_MS = 12 * 3600 * 1000;
 const PHOENIX_OFFSET_MS = -7 * 3600 * 1000;
 const ONLINE_MS = 20000;
 
@@ -155,14 +156,58 @@ function toHistoryItem({ deviceId: _id, type, v: _v, ...item }, pigHours) {
   return { ...item, pig: opening ? pigHours != null && inPigHours(item.ts, pigHours) : null };
 }
 
-const toInt = (value, fallback) => (value === undefined ? fallback : /^\d+$/.test(value) ? Number(value) : NaN);
+// Digits past Number's safe range would become Infinity or lose precision, so they count as invalid.
+function toInt(value, fallback) {
+  if (value === undefined) return fallback;
+  const n = /^\d+$/.test(value) ? Number(value) : NaN;
+  return Number.isSafeInteger(n) ? n : NaN;
+}
+
+// Returns undefined for anything but true, false or absent.
+function toFlag(value) {
+  if (value === 'true') return true;
+  if (value === undefined || value === 'false') return false;
+  return undefined;
+}
 
 function parseHistoryQuery(params = {}) {
-  const from = toInt(params.from, 0);
-  const to = toInt(params.to, Number.MAX_SAFE_INTEGER);
+  const openings = toFlag(params.openings);
+  const from = toInt(params.from, openings ? NaN : 0);
+  const to = toInt(params.to, openings ? NaN : Number.MAX_SAFE_INTEGER);
   const limit = toInt(params.limit, HISTORY_LIMIT);
-  if ([from, to, limit].some(Number.isNaN) || from > to || limit < 1 || limit > HISTORY_MAX) return null;
-  return { from, to, limit };
+  if (openings === undefined || [from, to, limit].some(Number.isNaN) || from > to || limit < 1 || limit > HISTORY_MAX) return null;
+  if (openings && to - from > OPENINGS_SPAN_MS) return null;
+  return { from, to, limit, openings };
+}
+
+// A filter runs after the read and Limit counts rows read, so openings page until limit rows match.
+// The filter must match the opening test in toHistoryItem.
+async function queryOpenings(deviceId, { from, to, limit }) {
+  const items = [];
+  const pages = paginateQuery({ client: db }, {
+    TableName: HISTORY,
+    KeyConditionExpression: 'deviceId = :d AND ts BETWEEN :from AND :to',
+    FilterExpression: '#door = :open AND openSec = :zero',
+    ExpressionAttributeNames: { '#door': 'door' },
+    ExpressionAttributeValues: { ':d': deviceId, ':from': from, ':to': to, ':open': 'open', ':zero': 0 },
+    ScanIndexForward: false,
+  });
+  for await (const page of pages) {
+    items.push(...page.Items);
+    if (items.length >= limit) break;
+  }
+  return items.slice(0, limit);
+}
+
+async function queryReadings(deviceId, { from, to, limit }) {
+  const { Items } = await db.send(new QueryCommand({
+    TableName: HISTORY,
+    KeyConditionExpression: 'deviceId = :d AND ts BETWEEN :from AND :to',
+    ExpressionAttributeValues: { ':d': deviceId, ':from': from, ':to': to },
+    ScanIndexForward: false,
+    Limit: limit,
+  }));
+  return Items;
 }
 
 // Newest first. The node must belong to the caller; anyone else's node reads as not found.
@@ -170,20 +215,16 @@ async function getHistory(sub, event) {
   const deviceId = event.pathParameters?.deviceId;
   if (!/^pd-[0-9a-f]{8}$/.test(deviceId ?? '')) return fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
   const query = parseHistoryQuery(event.queryStringParameters ?? undefined);
-  if (!query) return fail(400, 'invalid_query', `from and to must be ms, from <= to, limit 1 to ${HISTORY_MAX}`);
+  if (!query) return fail(400, 'invalid_query', `from and to must be ms, from <= to, limit 1 to ${HISTORY_MAX}, openings true or false; openings=true needs from and to at most ${OPENINGS_SPAN_MS / 3600000} h apart`);
   const node = (await db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))).Item;
   if (!node || node.ownerSub !== sub) return fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+  if (query.openings && node.type !== 'door') return fail(400, 'invalid_query', 'openings=true is for door nodes only');
   // A node can change hands, so readings from before this owner registered it stay hidden.
   const from = Math.max(query.from, node.createdAt);
   if (from > query.to) return reply(200, { items: [] });
-  const { Items } = await db.send(new QueryCommand({
-    TableName: HISTORY,
-    KeyConditionExpression: 'deviceId = :d AND ts BETWEEN :from AND :to',
-    ExpressionAttributeValues: { ':d': deviceId, ':from': from, ':to': query.to },
-    ScanIndexForward: false,
-    Limit: query.limit,
-  }));
-  return reply(200, { items: Items.map((item) => toHistoryItem(item, node.pigHours)) });
+  const range = { ...query, from };
+  const items = await (query.openings ? queryOpenings(deviceId, range) : queryReadings(deviceId, range));
+  return reply(200, { items: items.map((item) => toHistoryItem(item, node.pigHours)) });
 }
 
 const isDeviceId = (deviceId) => /^pd-[0-9a-f]{8}$/.test(deviceId ?? '');
