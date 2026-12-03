@@ -63,16 +63,18 @@ async function listNodes(sub) {
   return reply(200, { nodes: nodes.filter(isValidNode).sort((a, b) => a.createdAt - b.createdAt) });
 }
 
-// Nodes that have reported (a pd_latest row) but that no account has registered yet. A device whose
-// last message POST /nodes would refuse is left out, so every ID listed can be registered. Quiet
-// about those: an unclaimed device with bad data is not a broken registered node, so no alarm.
+// Every reported node no account owns. Ones POST /nodes would refuse are left out, without an alarm.
 async function listAvailable() {
   const reported = [];
   for await (const page of paginateScan({ client: db }, { TableName: LATEST })) reported.push(...page.Items);
-  const owners = await Promise.all(reported.map(({ deviceId }) => db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))));
+  // One small scan rather than a GetItem per device, which would burst past the table's read capacity.
+  const owned = new Set();
+  for await (const page of paginateScan({ client: db }, { TableName: NODES, ProjectionExpression: 'deviceId' })) {
+    for (const { deviceId } of page.Items) owned.add(deviceId);
+  }
   const now = Date.now();
   const devices = reported
-    .filter((latest, i) => !owners[i].Item)
+    .filter((latest) => !owned.has(latest.deviceId))
     .filter((latest) => isValidNode(toApiNode({ deviceId: latest.deviceId, name: latest.deviceId, type: latest.type, createdAt: now, pigHours: null }, latest, now), { quiet: true }))
     .map((latest) => ({ deviceId: latest.deviceId, type: latest.type, lastSeen: latest.ts, online: now - latest.ts < ONLINE_MS }))
     .sort((a, b) => a.deviceId.localeCompare(b.deviceId));
@@ -121,9 +123,7 @@ async function registerNode(sub, event) {
   return reply(201, apiNode);
 }
 
-// Unclaims a node. One conditional delete, so it can only remove the caller's own node and a node
-// that is someone else's reads as not found. The pd_latest and pd_history rows stay, so the node
-// shows up in GET /nodes/available again straight away.
+// One conditional delete, so someone else's node reads as not found. Readings stay; getHistory hides them.
 async function unregisterNode(sub, event) {
   const deviceId = event.pathParameters?.deviceId;
   if (!/^pd-[0-9a-f]{8}$/.test(deviceId ?? '')) return fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
@@ -173,10 +173,13 @@ async function getHistory(sub, event) {
   if (!query) return fail(400, 'invalid_query', `from and to must be ms, from <= to, limit 1 to ${HISTORY_MAX}`);
   const node = (await db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))).Item;
   if (!node || node.ownerSub !== sub) return fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+  // A node can change hands, so readings from before this owner registered it stay hidden.
+  const from = Math.max(query.from, node.createdAt);
+  if (from > query.to) return reply(200, { items: [] });
   const { Items } = await db.send(new QueryCommand({
     TableName: HISTORY,
     KeyConditionExpression: 'deviceId = :d AND ts BETWEEN :from AND :to',
-    ExpressionAttributeValues: { ':d': deviceId, ':from': query.from, ':to': query.to },
+    ExpressionAttributeValues: { ':d': deviceId, ':from': from, ':to': query.to },
     ScanIndexForward: false,
     Limit: query.limit,
   }));

@@ -193,14 +193,16 @@ function chart(node) {
 // A failed history read leaves that node's last chart in place; the status line reports it.
 async function loadHistories() {
   const from = Date.now() - CHART_WINDOW_MS;
+  // removeNode can replace nodes while these are in flight, which would shift the indexes.
+  const list = nodes;
   const results = await Promise.allSettled(
-    nodes.map((n) => api('GET', `/nodes/${n.deviceId}/history?from=${from}&limit=500`)),
+    list.map((n) => api('GET', `/nodes/${n.deviceId}/history?from=${from}&limit=500`)),
   );
   const failed = [];
   results.forEach((r, i) => {
-    if (r.status === 'fulfilled') histories[nodes[i].deviceId] = r.value.items;
+    if (r.status === 'fulfilled') histories[list[i].deviceId] = r.value.items;
     else if (r.reason instanceof SignedOut) throw r.reason;
-    else failed.push(nodes[i].name);
+    else failed.push(list[i].name);
   });
   return failed;
 }
@@ -352,6 +354,8 @@ if (LOCAL) {
   sessionStorage.setItem('idToken', `local-${LOCAL}`);
   $('localBanner').textContent = `Local test mode: signed in as "${LOCAL}". The data is fake and resets when the local server restarts.`;
   $('localBanner').hidden = false;
+} else if (sessionStorage.getItem('idToken')?.startsWith('local-')) {
+  sessionStorage.removeItem('idToken');
 }
 try {
   await finishLogin();

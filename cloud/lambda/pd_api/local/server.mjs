@@ -1,24 +1,18 @@
-// Local test server: runs the real pd-api handler against an in-memory stand-in for DynamoDB,
-// plus simulated nodes that keep reporting, and serves web/ so the whole app runs on your laptop.
-// No AWS account, Cognito or hardware needed. Data resets when you restart it. See docs/local-testing.md.
-//
-//   npm run local          (from cloud/lambda/pd_api)
-//   open http://localhost:5500/?local=1
+// Runs the real pd-api handler on fake DynamoDB, IoT and nodes, and serves web/. See docs/local-testing.md.
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { IoTDataPlaneClient } from '@aws-sdk/client-iot-data-plane';
 
 const API_PORT = Number(process.env.API_PORT ?? 3000);
 const WEB_PORT = Number(process.env.WEB_PORT ?? 5500); // the port the stack's CORS list already allows
 const WEB_DIR = fileURLToPath(new URL('../../../../web/', import.meta.url));
 const TICK_MS = 2000;
 const HISTORY_KEEP_MS = 20 * 60 * 1000;
-
-// ---------- in-memory DynamoDB ----------
 
 const tables = { pd_nodes: new Map(), pd_latest: new Map(), pd_history: [] };
 
@@ -39,6 +33,14 @@ DynamoDBDocumentClient.prototype.send = async function send(command) {
     tables[input.TableName].delete(input.Key.deviceId);
     return {};
   }
+  if (command instanceof UpdateCommand) {
+    const table = tables[input.TableName];
+    const item = table.get(input.Key.deviceId);
+    const values = input.ExpressionAttributeValues;
+    if (input.ConditionExpression === 'ownerSub = :sub' && item?.ownerSub !== values[':sub']) throw conditionFailed();
+    for (const [alias, field] of Object.entries(input.ExpressionAttributeNames)) item[field] = structuredClone(values[`:${alias.slice(1)}`]);
+    return { Attributes: structuredClone(item) };
+  }
   if (command instanceof QueryCommand) {
     const values = input.ExpressionAttributeValues;
     if (input.TableName === 'pd_history') {
@@ -50,10 +52,14 @@ DynamoDBDocumentClient.prototype.send = async function send(command) {
   throw new Error(`local server: unsupported command ${command.constructor.name}`);
 };
 
+// Simulated nodes don't act on commands, so a publish is only logged.
+IoTDataPlaneClient.prototype.send = async function send(command) {
+  console.log(`publish ${command.input.topic} ${Buffer.from(command.input.payload).toString('utf8')}`);
+  return {};
+};
+
 // Imported after the patch is in place; the handler looks send() up at call time, so order is only for readability.
 const { handler } = await import('../index.mjs');
-
-// ---------- simulated nodes ----------
 
 // pd-0000xxxx is the range the stack reserves for test gateways, so these can never collide with real hardware.
 const SIM = [
@@ -97,8 +103,6 @@ setInterval(() => {
   tables.pd_history = tables.pd_history.filter((h) => h.ts > now - HISTORY_KEEP_MS);
 }, TICK_MS).unref();
 
-// ---------- API ----------
-
 // The token is "local-<name>"; each name becomes a stable fake Cognito user, so two tabs can be two accounts.
 const subFor = (name) => {
   const h = createHash('sha1').update(name).digest('hex');
@@ -110,16 +114,28 @@ const ROUTES = [
   ['POST', /^\/nodes$/, 'POST /nodes'],
   ['GET', /^\/nodes\/available$/, 'GET /nodes/available'],
   ['GET', /^\/nodes\/([^/]+)\/history$/, 'GET /nodes/{deviceId}/history'],
+  ['GET', /^\/nodes\/([^/]+)$/, 'GET /nodes/{deviceId}'],
+  ['PATCH', /^\/nodes\/([^/]+)$/, 'PATCH /nodes/{deviceId}'],
   ['DELETE', /^\/nodes\/([^/]+)$/, 'DELETE /nodes/{deviceId}'],
+  ['POST', /^\/nodes\/([^/]+)\/commands$/, 'POST /nodes/{deviceId}/commands'],
 ];
 
 function cors(req) {
   return {
     'access-control-allow-origin': req.headers.origin ?? '*',
     'access-control-allow-headers': 'authorization, content-type',
-    'access-control-allow-methods': 'GET, POST, DELETE',
+    'access-control-allow-methods': 'GET, POST, PATCH, DELETE',
     vary: 'origin',
   };
+}
+
+// A malformed %-escape would otherwise throw out of the request handler and stop the server.
+function decodePath(path) {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return null;
+  }
 }
 
 async function readBody(req) {
@@ -136,10 +152,11 @@ http.createServer(async (req, res) => {
   let out;
   if (!token) out = { statusCode: 401, body: JSON.stringify({ message: 'Unauthorized' }) }; // what API Gateway answers
   else if (!match) out = { statusCode: 404, body: JSON.stringify({ message: 'Not Found' }) };
+  else if (match[1][1] && decodePath(match[1][1]) === null) out = { statusCode: 400, body: JSON.stringify({ message: 'Bad Request' }) };
   else {
     out = await handler({
       routeKey: match[2],
-      pathParameters: match[1][1] ? { deviceId: decodeURIComponent(match[1][1]) } : undefined,
+      pathParameters: match[1][1] ? { deviceId: decodePath(match[1][1]) } : undefined,
       queryStringParameters: url.search ? Object.fromEntries(url.searchParams) : undefined,
       body: await readBody(req),
       isBase64Encoded: false,
@@ -149,12 +166,11 @@ http.createServer(async (req, res) => {
   res.writeHead(out.statusCode, { 'content-type': 'application/json', ...cors(req) }).end(out.body);
 }).listen(API_PORT, () => console.log(`API  http://localhost:${API_PORT}  (token "local-<name>" is user <name>)`));
 
-// ---------- web/ ----------
-
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 
 http.createServer(async (req, res) => {
-  let rel = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
+  let rel = decodePath(new URL(req.url, 'http://localhost').pathname);
+  if (rel === null) return res.writeHead(400).end();
   if (rel.endsWith('/')) rel += 'index.html';
   // resolve() and sep keep this right on Windows, where paths use backslashes.
   const root = resolve(WEB_DIR);

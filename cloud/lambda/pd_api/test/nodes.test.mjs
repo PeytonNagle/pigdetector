@@ -73,7 +73,7 @@ beforeEach(() => {
       delete nodes[input.Key.deviceId];
       return {};
     }
-    if (command instanceof ScanCommand) return { Items: Object.values(latest) };
+    if (command instanceof ScanCommand) return { Items: Object.values(input.TableName === 'pd_nodes' ? nodes : latest) };
     if (command instanceof GetCommand) return { Item: (input.TableName === 'pd_nodes' ? nodes : latest)[input.Key.deviceId] };
     if (command instanceof PutCommand) {
       if (writeError) throw writeError;
@@ -180,7 +180,8 @@ test('GET /nodes/available lists reported nodes that no account has registered',
   validate('api/available', res.body);
   assert.equal(res.status, 200);
   assert.deepEqual(res.body, availableTwo);
-  assert.equal(sent.find((c) => c instanceof ScanCommand).input.TableName, 'pd_latest');
+  assert.deepEqual(sent.filter((c) => c instanceof ScanCommand).map((c) => c.input.TableName), ['pd_latest', 'pd_nodes']);
+  assert.equal(sent.some((c) => c instanceof GetCommand), false);
 });
 
 test('GET /nodes/available marks a silent node offline', async () => {
@@ -353,6 +354,14 @@ test('GET history applies from, to and limit', async () => {
   assert.deepEqual((await getHistory(dbTemp.deviceId, { limit: '1' })).body.items, [newest]);
   assert.deepEqual((await getHistory(dbTemp.deviceId, { to: String(oldest.ts) })).body.items, [oldest]);
   assert.deepEqual((await getHistory(dbTemp.deviceId, { from: String(newest.ts + 1) })).body, { items: [] });
+});
+
+test('GET history hides readings from before the caller registered the node', async () => {
+  const [newest, oldest] = apiHistoryTemp.items;
+  nodes = { [dbTemp.deviceId]: { ...nodeTemp, createdAt: newest.ts } };
+  history = tempRows();
+  assert.deepEqual((await getHistory(dbTemp.deviceId)).body.items, [newest]);
+  assert.deepEqual((await getHistory(dbTemp.deviceId, { to: String(oldest.ts) })).body, { items: [] });
 });
 
 test('GET history hides nodes the caller doesn\'t own', async (t) => {

@@ -8,6 +8,7 @@ Run the whole app on your laptop: the web page, the real `pd-api` Lambda code, a
 |---|---|
 | `web/` pages | Real, served at `http://localhost:5500` |
 | `cloud/lambda/pd_api/index.mjs` (all API routes) | Real, unchanged |
+| AWS IoT publish (`POST /nodes/{id}/commands`) | Logged to the terminal. Simulated nodes ignore commands |
 | DynamoDB (`pd_nodes`, `pd_latest`, `pd_history`) | In-memory stand-in. Empty again after a restart |
 | API Gateway | A small server at `http://localhost:3000` |
 | Cognito login | Skipped. `?local=<name>` signs you in as user `<name>` |

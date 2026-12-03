@@ -274,7 +274,7 @@ curl -X DELETE -H "Authorization: Bearer $TOKEN" "$API_URL/nodes/pd-8b21e4d0"
 
 **Response `204`**, no body.
 
-Only the node's row in `pd_nodes` is deleted. Its readings (`pd_latest`, `pd_history`) stay, keyed by `deviceId`. That has two effects: the node is claimable again at once, and **the next owner can read the readings the previous owner's node recorded** through `GET /nodes/{deviceId}/history`. Tell users that before they hand a node on.
+Only the node's row in `pd_nodes` is deleted. Its readings (`pd_latest`, `pd_history`) stay, keyed by `deviceId`, so the node is claimable again at once. `GET /nodes/{deviceId}/history` only returns readings from after the caller registered the node, so a later owner (or the same owner re-adding it) never sees earlier readings.
 
 A `GET /nodes` right after a delete can still list the node for a moment, so the dashboard drops it from its own list directly (like it does after a register).
 
