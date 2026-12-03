@@ -709,6 +709,7 @@ test('POST /assistant shows the model only the caller\'s nodes and readings from
   history = [
     row(dbTemp.deviceId, 10, 4), row(dbTemp.deviceId, 5, 5), row(dbTemp.deviceId, 1, 6),
     row(dbTemp.deviceId, 120, 99),
+    row(dbTemp.deviceId, 3, null),
     row(dbTemp.deviceId, 40, 77),
     row(stranger, 5, 55),
   ];
@@ -751,8 +752,8 @@ test('POST /assistant counts door openings in the right day-part window', async 
     'daytime': {
       now: phoenix(15, 20, 0),
       openings: [[15, 8, 59], [15, 9, 0], [15, 10, 59], [15, 11, 0], [15, 13, 59], [15, 14, 0], [15, 16, 59], [15, 17, 0], [15, 19, 59]],
-      expected: { breakfast: [1, 0], snack: [4, 0], lunch: [2, 0], dinner: [2, 0] },
-      notCovered: ['midnight_snack', 'night'],
+      expected: { night: [0, 0], breakfast: [1, 0], snack: [4, 0], lunch: [2, 0], dinner: [2, 0] },
+      notCovered: ['midnight_snack'],
     },
   };
   for (const [name, { now, openings, expected, notCovered }] of Object.entries(cases)) {

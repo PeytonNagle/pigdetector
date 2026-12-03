@@ -387,7 +387,9 @@ const phoenixTime = (ts) => new Date(ts + PHOENIX_OFFSET_MS).toISOString().slice
 
 // Readings are newest first. An hour of 2 s readings is about 1,800 rows, so the Limit passed to
 // queryReadings must exceed that to keep the whole hour in its single page.
-function summarizeReadings(items) {
+// A failed probe stores tempC null; those readings are left out so they can't read as 0 degrees.
+function summarizeReadings(readings) {
+  const items = readings.filter((item) => typeof item.tempC === 'number');
   if (items.length === 0) return { count: 0 };
   const temps = items.map((item) => item.tempC);
   const mean = temps.reduce((sum, t) => sum + t, 0) / temps.length;
@@ -406,7 +408,9 @@ const inWindow = (ts, { ranges }) => ranges.some((range) => inPigHours(ts, range
 // A window the span never touches has no data, so it is reported as not covered rather than as zero.
 function countByWindow(openings, { from, to }) {
   const covered = new Set();
-  for (let ts = from; ts < to; ts += 60000) covered.add(WINDOWS.find((window) => inWindow(ts, window)).name);
+  const cover = (ts) => covered.add(WINDOWS.find((window) => inWindow(ts, window)).name);
+  for (let ts = from; ts < to; ts += 60000) cover(ts);
+  cover(to);
   const windows = Object.fromEntries(WINDOWS.filter(({ name }) => covered.has(name)).map(({ name }) => [name, { openings: 0, pig: 0 }]));
   for (const opening of openings) {
     const { name } = WINDOWS.find((window) => inWindow(opening.ts, window));
