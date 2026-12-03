@@ -1,6 +1,6 @@
 # PigDetector API
 
-The HTTP API the web app uses to list, register, rename, control and remove nodes. This page covers `GET /nodes`, `GET /nodes/available`, `POST /nodes`, `GET /nodes/{deviceId}`, `PATCH /nodes/{deviceId}`, `DELETE /nodes/{deviceId}`, `GET /nodes/{deviceId}/history` and `POST /nodes/{deviceId}/commands`.
+The HTTP API the web app uses to list, register, rename, control and remove nodes. This page covers `GET /nodes`, `GET /nodes/available`, `POST /nodes`, `GET /nodes/{deviceId}`, `PATCH /nodes/{deviceId}`, `DELETE /nodes/{deviceId}`, `GET /nodes/{deviceId}/history`, `POST /nodes/{deviceId}/commands` and `POST /assistant`.
 
 The contracts live in [`fixtures/schemas/api/`](../fixtures/schemas/api/), and every example below is copied from [`fixtures/api/`](../fixtures/api/). If this page and the fixtures disagree, the fixtures win.
 
@@ -49,6 +49,7 @@ Every other error uses one shape ([schema](../fixtures/schemas/api/errors/error.
 | 422 | `node_not_seen` | The cloud has never received a message from this node |
 | 500 | `internal` | Something failed on the server. Retry later |
 | 502 | `publish_failed` | The command couldn't be handed to IoT Core. Retry |
+| 502 | `assistant_unavailable` | The assistant's model call failed or ran out of time (the whole request has about 9 s). Retry |
 
 ## GET /nodes
 
@@ -360,3 +361,24 @@ No answer within 10 s usually means the node or gateway is offline: the command 
 ```
 
 `400 invalid_command` for a body that breaks the rules above, including a limit for the other node type or both limits at once. `400 invalid_body` when the body isn't a JSON object. `400 invalid_device_id`, `404 node_not_found`, and `502 publish_failed` when IoT Core couldn't take the command (safe to retry).
+
+## POST /assistant
+
+Answers a plain-language question about the signed-in user's own nodes. It is read-only: it never sends a command or changes a node. It reads each node's latest state, plus the last hour of temperature readings and the last 12 hours of door openings, and asks Amazon Nova 2 Lite. When the data can't answer, the answer says what is missing.
+
+**Request body:** `{ "question": "..." }`, 1 to 500 characters after trimming.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"question":"How many times did the pigs visit at breakfast?"}' "$API_URL/assistant"
+```
+
+**Response `200`:**
+
+```json
+{ "answer": "pd-3f9a1c2b had 12 openings at breakfast in the last 12 hours, 10 of them pig visits.", "devices": ["pd-3f9a1c2b"], "model": "us.amazon.nova-2-lite-v1:0" }
+```
+
+`devices` lists your nodes whose `deviceId` appears in `answer`. Door openings are counted per window of the Phoenix-local day, over the last 12 hours: `midnight_snack` 00:00 to 04:00, `night` 04:00 to 06:00 and 20:00 to 24:00, `breakfast` 06:00 to 09:00, `snack` 09:00 to 11:00 and 14:00 to 17:00, `lunch` 11:00 to 14:00, `dinner` 17:00 to 20:00. Same-named windows from different days are combined. Temperature is available for the last hour only. Readings from before you registered a node are never used.
+
+**Errors:** `400 invalid_body` when the body isn't a JSON object or `question` is missing, empty or over 500 characters, and `502 assistant_unavailable` when the model call fails or runs out of time (the whole request has about 9 s; safe to retry).
