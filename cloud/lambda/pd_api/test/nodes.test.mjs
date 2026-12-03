@@ -1,7 +1,7 @@
 import { test, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { IoTDataPlaneClient } from '@aws-sdk/client-iot-data-plane';
 import { handler } from '../index.mjs';
 import { validate } from '../lib/schemas.mjs';
@@ -11,6 +11,8 @@ import latestTemp from '../../../../fixtures/db/latest.temp.json' with { type: '
 import apiDoor from '../../../../fixtures/api/node.door.json' with { type: 'json' };
 import apiTemp from '../../../../fixtures/api/node.temp.json' with { type: 'json' };
 import twoNodes from '../../../../fixtures/api/nodes.two-nodes.json' with { type: 'json' };
+import availableTwo from '../../../../fixtures/api/available.two-devices.json' with { type: 'json' };
+import availableNone from '../../../../fixtures/api/available.none.json' with { type: 'json' };
 import registerTemp from '../../../../fixtures/api/register-request.temp.json' with { type: 'json' };
 import registerNoName from '../../../../fixtures/api/register-request.no-name.json' with { type: 'json' };
 import alreadyRegistered from '../../../../fixtures/api/errors/error.already-registered.json' with { type: 'json' };
@@ -63,6 +65,15 @@ beforeEach(() => {
       const sub = input.ExpressionAttributeValues[':sub'];
       return { Items: Object.values(nodes).filter((n) => n.ownerSub === sub) };
     }
+    if (command instanceof DeleteCommand) {
+      const node = nodes[input.Key.deviceId];
+      if (!node || node.ownerSub !== input.ExpressionAttributeValues[':sub']) {
+        throw new ConditionalCheckFailedException({ message: 'The conditional request failed', $metadata: {} });
+      }
+      delete nodes[input.Key.deviceId];
+      return {};
+    }
+    if (command instanceof ScanCommand) return { Items: Object.values(input.TableName === 'pd_nodes' ? nodes : latest) };
     if (command instanceof GetCommand) return { Item: (input.TableName === 'pd_nodes' ? nodes : latest)[input.Key.deviceId] };
     if (command instanceof PutCommand) {
       if (writeError) throw writeError;
@@ -99,7 +110,7 @@ const call = async (routeKey, body, extra = {}) => {
     isBase64Encoded: false,
     requestContext: { authorizer: { jwt: { claims: { sub: SUB } } } },
   });
-  return { status: res.statusCode, body: JSON.parse(res.body) };
+  return { status: res.statusCode, body: res.body === undefined ? undefined : JSON.parse(res.body) };
 };
 
 // Every response must match its contract, whatever the test checks next.
@@ -157,6 +168,77 @@ test('GET /nodes leaves out a bad node and logs it', async (t) => {
   }
 });
 
+
+test('GET /nodes/available lists reported nodes that no account has registered', async () => {
+  nodes = { 'pd-99999999': { ...dbDoor, deviceId: 'pd-99999999' } };
+  latest = {
+    [dbTemp.deviceId]: latestTemp,
+    [dbDoor.deviceId]: latestDoor,
+    'pd-99999999': { ...latestDoor, deviceId: 'pd-99999999' },
+  };
+  const res = await call('GET /nodes/available');
+  validate('api/available', res.body);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body, availableTwo);
+  assert.deepEqual(sent.filter((c) => c instanceof ScanCommand).map((c) => c.input.TableName), ['pd_latest', 'pd_nodes']);
+  assert.equal(sent.some((c) => c instanceof GetCommand), false);
+});
+
+test('GET /nodes/available marks a silent node offline', async () => {
+  latest = { [dbDoor.deviceId]: { ...latestDoor, ts: NOW - 20000 } };
+  const res = await call('GET /nodes/available');
+  validate('api/available', res.body);
+  assert.equal(res.body.devices[0].online, false);
+});
+
+test('GET /nodes/available returns an empty list when nothing is waiting', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  latest = { [dbDoor.deviceId]: latestDoor };
+  const res = await call('GET /nodes/available');
+  validate('api/available', res.body);
+  assert.deepEqual(res, { status: 200, body: availableNone });
+});
+
+test('GET /nodes/available leaves out a node POST /nodes would refuse, without logging', async () => {
+  const log = mock.method(console, 'error', () => {});
+  latest = { [dbTemp.deviceId]: latestTemp, [dbDoor.deviceId]: { ...latestDoor, limits: undefined } };
+  const res = await call('GET /nodes/available');
+  validate('api/available', res.body);
+  assert.deepEqual(res.body.devices.map((d) => d.deviceId), [dbTemp.deviceId]);
+  assert.equal(log.mock.callCount(), 0);
+});
+
+test('DELETE /nodes/{id} unclaims the caller\'s node, which then shows as available again', async () => {
+  nodes = { [dbDoor.deviceId]: dbDoor };
+  latest = { [dbDoor.deviceId]: latestDoor };
+  const res = await call('DELETE /nodes/{deviceId}', undefined, { pathParameters: { deviceId: dbDoor.deviceId } });
+  assert.deepEqual(res, { status: 204, body: undefined });
+  assert.deepEqual(nodes, {});
+  const del = sent.find((c) => c instanceof DeleteCommand).input;
+  assert.equal(del.TableName, 'pd_nodes');
+  assert.equal(del.ConditionExpression, 'ownerSub = :sub');
+  assert.equal(del.ExpressionAttributeValues[':sub'], SUB);
+  const available = await call('GET /nodes/available');
+  assert.deepEqual(available.body.devices.map((d) => d.deviceId), [dbDoor.deviceId]);
+  assert.equal(Object.keys(latest).length, 1, 'pd_latest is left alone');
+});
+
+test('DELETE /nodes/{id} treats another account\'s node and an unknown node as not found', async (t) => {
+  const other = { ...dbDoor, ownerSub: '00000000-0000-4000-8000-000000000000' };
+  const cases = { 'someone else\'s node': { [dbDoor.deviceId]: other }, 'unregistered node': {} };
+  for (const [name, stored] of Object.entries(cases)) {
+    await t.test(name, async () => {
+      nodes = { ...stored };
+      expectError(await call('DELETE /nodes/{deviceId}', undefined, { pathParameters: { deviceId: dbDoor.deviceId } }), 404, 'node_not_found');
+      assert.deepEqual(nodes, stored);
+    });
+  }
+});
+
+test('DELETE /nodes/{id} rejects a bad device ID', async () => {
+  expectError(await call('DELETE /nodes/{deviceId}', undefined, { pathParameters: { deviceId: 'pd-xyz' } }), 400, 'invalid_device_id');
+  assert.equal(sent.length, 0);
+});
 
 test('POST /nodes registers a seen node to the caller', async () => {
   latest = { [dbTemp.deviceId]: latestTemp };
@@ -272,6 +354,14 @@ test('GET history applies from, to and limit', async () => {
   assert.deepEqual((await getHistory(dbTemp.deviceId, { limit: '1' })).body.items, [newest]);
   assert.deepEqual((await getHistory(dbTemp.deviceId, { to: String(oldest.ts) })).body.items, [oldest]);
   assert.deepEqual((await getHistory(dbTemp.deviceId, { from: String(newest.ts + 1) })).body, { items: [] });
+});
+
+test('GET history hides readings from before the caller registered the node', async () => {
+  const [newest, oldest] = apiHistoryTemp.items;
+  nodes = { [dbTemp.deviceId]: { ...nodeTemp, createdAt: newest.ts } };
+  history = tempRows();
+  assert.deepEqual((await getHistory(dbTemp.deviceId)).body.items, [newest]);
+  assert.deepEqual((await getHistory(dbTemp.deviceId, { to: String(oldest.ts) })).body, { items: [] });
 });
 
 test('GET history hides nodes the caller doesn\'t own', async (t) => {

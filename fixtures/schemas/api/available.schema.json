@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.pigdetector.invalid/api/available.schema.json",
+  "title": "Available nodes (response)",
+  "description": "GET /nodes/available. Nodes that have reported to the cloud but that no account has registered; [] if none. Called once when the user opens the list, not polled.",
+  "type": "object",
+  "properties": {
+    "devices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "deviceId": { "$ref": "../common.schema.json#/$defs/deviceId" },
+          "type": { "$ref": "../common.schema.json#/$defs/type" },
+          "lastSeen": { "description": "ts of the node's latest message.", "$ref": "../common.schema.json#/$defs/ts" },
+          "online": { "description": "true if lastSeen is less than 20 s old.", "type": "boolean" }
+        },
+        "required": ["deviceId", "type", "lastSeen", "online"]
+      }
+    }
+  },
+  "required": ["devices"]
+}

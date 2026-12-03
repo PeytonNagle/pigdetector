@@ -1,6 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, QueryCommand, UpdateCommand, paginateQuery } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand, paginateQuery, paginateScan } from '@aws-sdk/lib-dynamodb';
 import { IoTDataPlaneClient, PublishCommand } from '@aws-sdk/client-iot-data-plane';
 import { validate } from './lib/schemas.mjs';
 
@@ -38,12 +38,13 @@ function toApiNode({ deviceId, name, type, createdAt, pigHours }, latest, now) {
 
 // A node whose stored state breaks the contract (e.g. re-flashed as the other type) is left out
 // so it can't blank the dashboard; the log line feeds the ApiInvalidNode alarm.
-function isValidNode(node) {
+// quiet skips the log line, for callers that only want to know whether a node could be shown.
+function isValidNode(node, { quiet = false } = {}) {
   try {
     validate('api/node', node);
     return true;
   } catch (err) {
-    console.error(JSON.stringify({ event: 'invalid_node', deviceId: node.deviceId, reason: err.message }));
+    if (!quiet) console.error(JSON.stringify({ event: 'invalid_node', deviceId: node.deviceId, reason: err.message }));
     return false;
   }
 }
@@ -60,6 +61,24 @@ async function listNodes(sub) {
   const now = Date.now();
   const nodes = owned.map((node, i) => toApiNode(node, latests[i], now));
   return reply(200, { nodes: nodes.filter(isValidNode).sort((a, b) => a.createdAt - b.createdAt) });
+}
+
+// Every reported node no account owns. Ones POST /nodes would refuse are left out, without an alarm.
+async function listAvailable() {
+  const reported = [];
+  for await (const page of paginateScan({ client: db }, { TableName: LATEST })) reported.push(...page.Items);
+  // One small scan rather than a GetItem per device, which would burst past the table's read capacity.
+  const owned = new Set();
+  for await (const page of paginateScan({ client: db }, { TableName: NODES, ProjectionExpression: 'deviceId' })) {
+    for (const { deviceId } of page.Items) owned.add(deviceId);
+  }
+  const now = Date.now();
+  const devices = reported
+    .filter((latest) => !owned.has(latest.deviceId))
+    .filter((latest) => isValidNode(toApiNode({ deviceId: latest.deviceId, name: latest.deviceId, type: latest.type, createdAt: now, pigHours: null }, latest, now), { quiet: true }))
+    .map((latest) => ({ deviceId: latest.deviceId, type: latest.type, lastSeen: latest.ts, online: now - latest.ts < ONLINE_MS }))
+    .sort((a, b) => a.deviceId.localeCompare(b.deviceId));
+  return reply(200, { devices });
 }
 
 // Returns the error response instead of throwing, so a bad body stays a 400 rather than the handler's 500.
@@ -104,6 +123,24 @@ async function registerNode(sub, event) {
   return reply(201, apiNode);
 }
 
+// One conditional delete, so someone else's node reads as not found. Readings stay; getHistory hides them.
+async function unregisterNode(sub, event) {
+  const deviceId = event.pathParameters?.deviceId;
+  if (!/^pd-[0-9a-f]{8}$/.test(deviceId ?? '')) return fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
+  try {
+    await db.send(new DeleteCommand({
+      TableName: NODES,
+      Key: { deviceId },
+      ConditionExpression: 'ownerSub = :sub',
+      ExpressionAttributeValues: { ':sub': sub },
+    }));
+  } catch (err) {
+    if (err.name === 'ConditionalCheckFailedException') return fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+    throw err;
+  }
+  return { statusCode: 204 };
+}
+
 // Phoenix has no DST, so a fixed UTC-7 offset is exact. The window may cross midnight.
 function inPigHours(ts, { start, end }) {
   const d = new Date(ts + PHOENIX_OFFSET_MS);
@@ -136,10 +173,13 @@ async function getHistory(sub, event) {
   if (!query) return fail(400, 'invalid_query', `from and to must be ms, from <= to, limit 1 to ${HISTORY_MAX}`);
   const node = (await db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))).Item;
   if (!node || node.ownerSub !== sub) return fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+  // A node can change hands, so readings from before this owner registered it stay hidden.
+  const from = Math.max(query.from, node.createdAt);
+  if (from > query.to) return reply(200, { items: [] });
   const { Items } = await db.send(new QueryCommand({
     TableName: HISTORY,
     KeyConditionExpression: 'deviceId = :d AND ts BETWEEN :from AND :to',
-    ExpressionAttributeValues: { ':d': deviceId, ':from': query.from, ':to': query.to },
+    ExpressionAttributeValues: { ':d': deviceId, ':from': from, ':to': query.to },
     ScanIndexForward: false,
     Limit: query.limit,
   }));
@@ -283,7 +323,9 @@ async function sendCommand(sub, event) {
 
 const routes = {
   'GET /nodes': listNodes,
+  'GET /nodes/available': listAvailable,
   'POST /nodes': registerNode,
+  'DELETE /nodes/{deviceId}': unregisterNode,
   'GET /nodes/{deviceId}': getNode,
   'PATCH /nodes/{deviceId}': updateNode,
   'GET /nodes/{deviceId}/history': getHistory,
