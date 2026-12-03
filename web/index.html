@@ -31,6 +31,19 @@
     .chart .series { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
     .chart .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
     .chart figcaption { font-size: 14px; margin-top: 4px; }
+    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+    .card-head h2 { margin: 0; }
+    .danger { background: none; color: var(--accent); border: 1px solid var(--accent); padding: 4px 12px; }
+    #localBanner { background: var(--card); border: 1px dashed var(--accent); border-radius: 8px; padding: 8px 12px; }
+    .link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
+    .device-list { list-style: none; margin: 12px 0; padding: 0; }
+    .device-list li { border-bottom: 1px solid var(--line); }
+    .device-list li:last-child { border-bottom: 0; }
+    .device-list label { display: flex; align-items: center; gap: 12px; padding: 10px 4px; cursor: pointer; }
+    .device-list input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
+    .device-list code { font-size: 15px; }
+    #addSelected { width: 100%; }
+    #addSelected:disabled { opacity: .5; cursor: not-allowed; }
     [hidden] { display: none !important; }
   </style>
   <script src="js/app.js" type="module"></script>
@@ -42,6 +55,7 @@
       <button id="login" type="button" hidden>Log in</button>
       <button id="logout" type="button" hidden>Log out</button>
     </header>
+    <p id="localBanner" class="muted" hidden></p>
     <p id="status" class="muted" role="status"></p>
     <section id="dashboard" hidden>
       <form id="register">
@@ -50,6 +64,13 @@
         <button type="submit">Register node</button>
       </form>
       <p id="registerStatus" class="muted" role="status"></p>
+      <p><button id="showAvailable" class="link" type="button" aria-expanded="false" aria-controls="available">Show available devices</button></p>
+      <section id="available" class="card" hidden>
+        <h2>Available devices</h2>
+        <p id="availableStatus" class="muted" role="status"></p>
+        <ul id="availableList" class="device-list"></ul>
+        <button id="addSelected" type="button" disabled hidden>Add selected devices to my dashboard</button>
+      </section>
       <div id="nodes"></div>
     </section>
   </main>

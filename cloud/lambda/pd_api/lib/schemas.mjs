@@ -8,6 +8,7 @@ import state from '../../../../fixtures/schemas/mqtt/state.schema.json' with { t
 import cmd from '../../../../fixtures/schemas/mqtt/cmd.schema.json' with { type: 'json' };
 import apiNode from '../../../../fixtures/schemas/api/node.schema.json' with { type: 'json' };
 import apiNodes from '../../../../fixtures/schemas/api/nodes.schema.json' with { type: 'json' };
+import available from '../../../../fixtures/schemas/api/available.schema.json' with { type: 'json' };
 import history from '../../../../fixtures/schemas/api/history.schema.json' with { type: 'json' };
 import registerRequest from '../../../../fixtures/schemas/api/register-request.schema.json' with { type: 'json' };
 import updateRequest from '../../../../fixtures/schemas/api/update-request.schema.json' with { type: 'json' };
@@ -24,6 +25,7 @@ const schemas = {
   'mqtt/cmd': cmd,
   'api/node': apiNode,
   'api/nodes': apiNodes,
+  'api/available': available,
   'api/history': history,
   'api/register-request': registerRequest,
   'api/update-request': updateRequest,
