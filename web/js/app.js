@@ -217,9 +217,11 @@ function phoenixWindow(ts) {
 // A window the span never touches gets null, so it reads "no data" rather than 0.
 function countByWindow(items, from, to) {
   const counts = Object.fromEntries(WINDOWS.map((w) => [w.name, null]));
-  for (let ts = from; ts < to; ts += 60000) counts[phoenixWindow(ts).name] ??= { openings: 0, pig: 0 };
+  const mark = (ts) => (counts[phoenixWindow(ts).name] ??= { openings: 0, pig: 0 });
+  for (let ts = from; ts < to; ts += 60000) mark(ts);
+  if (to > from) mark(to - 1); // minute steps can skip a window the span only enters in its last seconds
   for (const item of items) {
-    const count = (counts[phoenixWindow(item.ts).name] ??= { openings: 0, pig: 0 });
+    const count = mark(item.ts);
     count.openings += 1;
     if (item.pig) count.pig += 1;
   }
@@ -308,7 +310,7 @@ async function loadVisits() {
     if (!nodes.some((n) => n.deviceId === id)) return; // removed while the read was in flight
     if (r.status === 'rejected') {
       visitsFailed.add(id);
-    } else {
+    } else if (!(visits[id]?.to > to)) { // a stalled older read mustn't replace a newer one
       visits[id] = { from, to, items: r.value.items };
       visitsFailed.delete(id);
     }
@@ -326,6 +328,7 @@ async function poll() {
       else $('status').textContent = `Couldn't show pig visits: ${err.message}`;
     });
     const failed = await loadHistories();
+    if (!sessionStorage.getItem('idToken')) return; // the visits read signed out meanwhile
     render();
     const noVisits = nodes.filter((n) => visitsFailed.has(n.deviceId)).map((n) => n.name);
     $('status').textContent = `Updated ${new Date().toLocaleTimeString()}`
