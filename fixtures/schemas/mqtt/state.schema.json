@@ -32,12 +32,24 @@
         },
         "limits": { "description": "The limits the node is really using.", "$ref": "#/$defs/limits" },
         "ack": {
-          "description": "cmdId of the last command handled. Stays until the next command.",
+          "description": "cmdId of the command this message answers. Only the gateway's reply to a command carries it; every other message has null.",
           "anyOf": [{ "$ref": "../common.schema.json#/$defs/cmdId" }, { "type": "null" }]
         },
         "ackErr": {
-          "description": "null if that command worked, auto_mode for setLed in auto, invalid for anything else.",
-          "enum": [null, "auto_mode", "invalid"]
+          "description": "null if that command worked, otherwise the node's reason (manual_mode_required for setLed in auto). command_failed is the gateway's fallback when the node gave none.",
+          "enum": [
+            null,
+            "manual_mode_required",
+            "invalid_json",
+            "unknown_action",
+            "invalid_mode",
+            "invalid_led_value",
+            "invalid_temp_limit",
+            "temp_limit_out_of_range",
+            "invalid_open_limit",
+            "open_limit_out_of_range",
+            "command_failed"
+          ]
         }
       },
       "required": ["ts", "mode", "led", "limits", "ack", "ackErr"],

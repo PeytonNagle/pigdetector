@@ -1,5 +1,7 @@
+import { randomInt } from 'node:crypto';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, paginateQuery, paginateScan } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand, paginateQuery, paginateScan } from '@aws-sdk/lib-dynamodb';
+import { IoTDataPlaneClient, PublishCommand } from '@aws-sdk/client-iot-data-plane';
 import { validate } from './lib/schemas.mjs';
 
 const NODES = 'pd_nodes';
@@ -10,7 +12,12 @@ const HISTORY_MAX = 1000;
 const PHOENIX_OFFSET_MS = -7 * 3600 * 1000;
 const ONLINE_MS = 20000;
 
+const LIMIT_FOR_TYPE = { door: 'openMaxSec', temp: 'tempMaxC' };
+const VALUE_FOR_ACTION = { setMode: 'mode', setLed: 'led', setLimits: 'limits' };
+
 const db = DynamoDBDocumentClient.from(new DynamoDBClient({}));
+// Publishing needs the account's own data endpoint; the template passes it in.
+const iot = new IoTDataPlaneClient({ endpoint: `https://${process.env.IOT_ENDPOINT}` });
 
 const reply = (statusCode, body) => ({
   statusCode,
@@ -176,7 +183,151 @@ async function getHistory(sub, event) {
   return reply(200, { items: Items.map((item) => toHistoryItem(item, node.pigHours)) });
 }
 
-const routes = { 'GET /nodes': listNodes, 'GET /nodes/available': listAvailable, 'POST /nodes': registerNode, 'DELETE /nodes/{deviceId}': unregisterNode, 'GET /nodes/{deviceId}/history': getHistory };
+const isDeviceId = (deviceId) => /^pd-[0-9a-f]{8}$/.test(deviceId ?? '');
+const badDeviceId = () => fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
+const notYours = (deviceId) => fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+const trim = (value) => (typeof value === 'string' ? value.trim() : value);
+
+// Anyone else's node reads as not found, so IDs can't be probed.
+async function getOwnedNode(sub, deviceId) {
+  const node = (await db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))).Item;
+  return node?.ownerSub === sub ? node : undefined;
+}
+
+function parseObjectBody({ body, isBase64Encoded }) {
+  let data;
+  try {
+    data = JSON.parse(isBase64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body);
+  } catch {
+    return { error: fail(400, 'invalid_body', 'body must be JSON') };
+  }
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
+    return { error: fail(400, 'invalid_body', 'body must be a JSON object') };
+  }
+  return { data };
+}
+
+// Unlike the list, one node can't be quietly left out, so a broken one is a server error.
+async function getNode(sub, event) {
+  const deviceId = event.pathParameters?.deviceId;
+  if (!isDeviceId(deviceId)) return badDeviceId();
+  const node = await getOwnedNode(sub, deviceId);
+  if (!node) return notYours(deviceId);
+  const apiNode = toApiNode(node, await getLatest(deviceId), Date.now());
+  return isValidNode(apiNode) ? reply(200, apiNode) : fail(500, 'internal', 'internal error');
+}
+
+// Keeps only the two settable fields, since pd_nodes rejects unknown ones.
+function parseUpdateBody(event) {
+  const { data, error } = parseObjectBody(event);
+  if (error) return { error };
+  const update = {};
+  if (data.name !== undefined) update.name = trim(data.name);
+  if (data.pigHours !== undefined) {
+    const hours = data.pigHours;
+    update.pigHours = typeof hours === 'object' && hours !== null ? { start: trim(hours.start), end: trim(hours.end) } : hours;
+  }
+  try {
+    validate('api/update-request', update);
+  } catch (err) {
+    return { error: fail(400, 'invalid_body', err.message) };
+  }
+  if (update.pigHours && update.pigHours.start === update.pigHours.end) {
+    return { error: fail(400, 'invalid_body', 'pigHours start and end must differ') };
+  }
+  return { update };
+}
+
+async function updateNode(sub, event) {
+  const deviceId = event.pathParameters?.deviceId;
+  if (!isDeviceId(deviceId)) return badDeviceId();
+  const { update, error } = parseUpdateBody(event);
+  if (error) return error;
+  const node = await getOwnedNode(sub, deviceId);
+  if (!node) return notYours(deviceId);
+  if (update.pigHours && node.type !== 'door') return fail(400, 'invalid_body', 'pigHours is for door nodes only');
+  const item = validate('db/node', { ...node, ...update });
+  // Checked before the write, so a node we can't return is never saved behind a 500.
+  const latest = await getLatest(deviceId);
+  if (!isValidNode(toApiNode(item, latest, Date.now()))) return fail(500, 'internal', 'internal error');
+  const fields = Object.keys(update);
+  let stored;
+  try {
+    // SET only the sent fields, so two overlapping PATCHes can't undo each other.
+    ({ Attributes: stored } = await db.send(new UpdateCommand({
+      TableName: NODES,
+      Key: { deviceId },
+      UpdateExpression: `SET ${fields.map((f) => `#${f} = :${f}`).join(', ')}`,
+      ConditionExpression: 'ownerSub = :sub',
+      ExpressionAttributeNames: Object.fromEntries(fields.map((f) => [`#${f}`, f])),
+      ExpressionAttributeValues: { ':sub': sub, ...Object.fromEntries(fields.map((f) => [`:${f}`, item[f]])) },
+      ReturnValues: 'ALL_NEW',
+    })));
+  } catch (err) {
+    if (err.name === 'ConditionalCheckFailedException') return notYours(deviceId);
+    throw err;
+  }
+  return reply(200, toApiNode(stored, latest, Date.now()));
+}
+
+const makeCmdId = () => `c-${Array.from({ length: 8 }, () => randomInt(36).toString(36)).join('')}`;
+
+function parseCommandBody(event) {
+  const { data, error } = parseObjectBody(event);
+  if (error) return { error };
+  try {
+    validate('api/command-request', data);
+  } catch (err) {
+    return { error: fail(400, 'invalid_command', err.message) };
+  }
+  return { request: data };
+}
+
+const limitFits = (limits, type) => Object.entries(LIMIT_FOR_TYPE).every(([t, key]) => (key in limits) === (t === type));
+
+// Only the command's own fields go out: the gateway drops payloads of 256 bytes or more.
+function toCommand(request, type) {
+  const key = VALUE_FOR_ACTION[request.action];
+  if (request.action !== 'setLimits') return { action: request.action, [key]: request[key] };
+  const limit = LIMIT_FOR_TYPE[type];
+  return { action: request.action, limits: { [limit]: request.limits[limit] } };
+}
+
+// 202 means handed to IoT Core; the node's state message with ack == cmdId says it's done.
+async function sendCommand(sub, event) {
+  const deviceId = event.pathParameters?.deviceId;
+  if (!isDeviceId(deviceId)) return badDeviceId();
+  const { request, error } = parseCommandBody(event);
+  if (error) return error;
+  const node = await getOwnedNode(sub, deviceId);
+  if (!node) return notYours(deviceId);
+  if (request.action === 'setLimits' && !limitFits(request.limits, node.type)) {
+    return fail(400, 'invalid_command', `${node.type} nodes take limits.${LIMIT_FOR_TYPE[node.type]} only`);
+  }
+  // The node refuses this too; checking here answers at once instead of after a round trip.
+  if (request.action === 'setLed' && (await getLatest(deviceId))?.mode === 'auto') {
+    return fail(409, 'auto_mode', 'setLed needs manual mode');
+  }
+  const message = validate('mqtt/cmd', { cmdId: makeCmdId(), deviceId, ...toCommand(request, node.type) });
+  try {
+    await iot.send(new PublishCommand({ topic: `pigdetector/${deviceId}/cmd`, qos: 1, payload: Buffer.from(JSON.stringify(message)) }));
+  } catch (err) {
+    console.error(err);
+    return fail(502, 'publish_failed', `could not send to ${deviceId}`);
+  }
+  return reply(202, { cmdId: message.cmdId });
+}
+
+const routes = {
+  'GET /nodes': listNodes,
+  'GET /nodes/available': listAvailable,
+  'POST /nodes': registerNode,
+  'DELETE /nodes/{deviceId}': unregisterNode,
+  'GET /nodes/{deviceId}': getNode,
+  'PATCH /nodes/{deviceId}': updateNode,
+  'GET /nodes/{deviceId}/history': getHistory,
+  'POST /nodes/{deviceId}/commands': sendCommand,
+};
 
 export async function handler(event) {
   try {
