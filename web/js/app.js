@@ -1,11 +1,6 @@
-const AUTH_URL = 'https://pigdetector-828411126105.auth.us-west-1.amazoncognito.com';
-const CLIENT_ID = '53ag8m9ir3lggeb4qo0p53arbp';
-// ?local=<name> on localhost talks to the local test server (cloud/lambda/pd_api/local) as user <name>,
-// with no Cognito. It is ignored on any other host, so the deployed site can't be put in this mode.
-const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname) ? new URLSearchParams(location.search).get('local') : null;
-const API_URL = LOCAL ? 'http://localhost:3000' : 'https://z8c550rufd.execute-api.us-west-1.amazonaws.com';
-const REDIRECT_URI = `${location.origin}/`;
-const LOGOUT_URI = `${location.origin}/index.html`;
+import { API_URL, LOCAL } from './auth.js';
+import { syncNav } from './nav.js';
+
 const POLL_MS = 5000;
 const CHART_WINDOW_MS = 15 * 60 * 1000;
 const CHART = { w: 600, h: 160, pad: 4 };
@@ -41,60 +36,6 @@ let pollTimer = null;
 let available = [];
 const removed = new Map(); // deviceId -> until when GET /nodes may still list it
 
-function base64url(bytes) {
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
-async function login() {
-  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const state = base64url(crypto.getRandomValues(new Uint8Array(16)));
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
-  sessionStorage.setItem('pkce', JSON.stringify({ verifier, state }));
-  const params = new URLSearchParams({
-    response_type: 'code',
-    client_id: CLIENT_ID,
-    redirect_uri: REDIRECT_URI,
-    scope: 'openid email',
-    state,
-    code_challenge: base64url(new Uint8Array(digest)),
-    code_challenge_method: 'S256',
-  });
-  location.assign(`${AUTH_URL}/oauth2/authorize?${params}`);
-}
-
-function logout() {
-  if (LOCAL) return signOutLocally('Logged out. Reload to sign in again.');
-  sessionStorage.clear();
-  const params = new URLSearchParams({ client_id: CLIENT_ID, logout_uri: LOGOUT_URI });
-  location.assign(`${AUTH_URL}/logout?${params}`);
-}
-
-// Cognito sends the user back with ?code=&state= (or ?error=); trade the code for tokens once.
-async function finishLogin() {
-  const query = new URLSearchParams(location.search);
-  if (!query.has('code') && !query.has('error')) return;
-  history.replaceState(null, '', location.pathname);
-  if (query.has('error')) throw new Error(`Login failed: ${query.get('error_description') || query.get('error')}`);
-
-  const pkce = JSON.parse(sessionStorage.getItem('pkce') || 'null');
-  sessionStorage.removeItem('pkce');
-  if (!pkce || pkce.state !== query.get('state')) throw new Error('Login failed: state mismatch. Try again.');
-
-  const res = await fetch(`${AUTH_URL}/oauth2/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      client_id: CLIENT_ID,
-      code: query.get('code'),
-      redirect_uri: REDIRECT_URI,
-      code_verifier: pkce.verifier,
-    }),
-  });
-  if (!res.ok) throw new Error(`Login failed: token exchange returned ${res.status}`);
-  sessionStorage.setItem('idToken', (await res.json()).id_token);
-}
-
 class SignedOut extends Error {}
 
 async function api(method, path, body) {
@@ -114,8 +55,7 @@ async function api(method, path, body) {
 }
 
 function show(signedIn, message = '') {
-  $('login').hidden = signedIn;
-  $('logout').hidden = !signedIn;
+  syncNav();
   $('dashboard').hidden = !signedIn;
   $('status').textContent = message;
 }
@@ -467,26 +407,16 @@ async function addSelected() {
 
 $('showAvailable').addEventListener('click', showAvailable);
 $('addSelected').addEventListener('click', addSelected);
-$('login').addEventListener('click', () => login().catch((err) => show(false, `Couldn't start login: ${err.message}`)));
-$('logout').addEventListener('click', logout);
 $('register').addEventListener('submit', register);
 
 if (LOCAL) {
-  sessionStorage.setItem('idToken', `local-${LOCAL}`);
   $('localBanner').textContent = `Local test mode: signed in as "${LOCAL}". The data is fake and resets when the local server restarts.`;
   $('localBanner').hidden = false;
-} else if (sessionStorage.getItem('idToken')?.startsWith('local-')) {
-  sessionStorage.removeItem('idToken');
 }
-try {
-  await finishLogin();
-} catch (err) {
-  sessionStorage.removeItem('idToken');
-  show(false, err.message);
-}
+// Sign-in itself finishes on callback.html, which leaves the token in sessionStorage.
 if (sessionStorage.getItem('idToken')) {
   show(true, 'Loading…');
   poll();
-} else if (!$('status').textContent) {
+} else {
   show(false, 'Log in to see your nodes.');
 }

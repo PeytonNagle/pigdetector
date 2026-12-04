@@ -1,0 +1,153 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1770 860" width="1770" height="860" font-family="Helvetica, Arial, sans-serif">
+<defs>
+<marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker>
+<marker id="mo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker>
+<marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker>
+</defs>
+<rect width="1770" height="860" fill="#ffffff"/>
+<text x="30" y="38" font-size="24" font-weight="700" fill="#1f2937">PigDetector – system architecture</text>
+<text x="30" y="60" font-size="13" fill="#6b7280">Fridge door + temperature sensing → BLE → ESP32-S3 gateway → AWS IoT Core → DynamoDB → Lambda/API Gateway → web dashboard</text>
+<path d="M1180,34 L1220,34" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" />
+<text x="1228" y="38" text-anchor="start" font-size="12" fill="#374151">telemetry / data</text>
+<path d="M1370,34 L1410,34" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)" />
+<text x="1418" y="38" text-anchor="start" font-size="12" fill="#374151">commands</text>
+<path d="M1510,34 L1550,34" fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mg)" />
+<text x="1558" y="38" text-anchor="start" font-size="12" fill="#374151">auth</text>
+<rect x="10" y="80" width="240" height="540" rx="14" fill="#f0fdf4" stroke="#86efac" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="26" y="106" font-size="12" font-weight="700" letter-spacing="1.2" fill="#6b7280">EDGE · BLE NODES</text>
+<rect x="310" y="80" width="270" height="540" rx="14" fill="#f0fdfa" stroke="#5eead4" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="326" y="106" font-size="12" font-weight="700" letter-spacing="1.2" fill="#6b7280">GATEWAY</text>
+<rect x="660" y="80" width="780" height="540" rx="14" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="676" y="106" font-size="12" font-weight="700" letter-spacing="1.2" fill="#6b7280">AWS · us-west-1 (stack pd-stack)</text>
+<rect x="1500" y="80" width="250" height="540" rx="14" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1516" y="106" font-size="12" font-weight="700" letter-spacing="1.2" fill="#6b7280">CLIENT · BROWSER</text>
+<rect x="10" y="650" width="1740" height="190" rx="14" fill="#f9fafb" stroke="#d1d5db" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="26" y="676" font-size="12" font-weight="700" letter-spacing="1.2" fill="#6b7280">BUILD &amp; DEPLOY</text>
+<rect x="30" y="230" width="200" height="100" rx="10" fill="#dcfce7" stroke="#22c55e" stroke-width="1.6"/>
+<text x="130.0" y="253" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">Door node</text>
+<text x="130.0" y="274" text-anchor="middle" font-size="12" fill="#374151">nRF52840 (Bluefruit)</text>
+<text x="130.0" y="291" text-anchor="middle" font-size="12" fill="#374151">reed switch + LED</text>
+<text x="130.0" y="308" text-anchor="middle" font-size="12" fill="#374151">open-time limit (30 s default)</text>
+<text x="130.0" y="325" text-anchor="middle" font-size="12" fill="#374151">reports every 2 s</text>
+<rect x="30" y="350" width="200" height="90" rx="10" fill="#dcfce7" stroke="#22c55e" stroke-width="1.6"/>
+<text x="130.0" y="373" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">Temperature node</text>
+<text x="130.0" y="394" text-anchor="middle" font-size="12" fill="#374151">nRF52840 (Bluefruit)</text>
+<text x="130.0" y="411" text-anchor="middle" font-size="12" fill="#374151">DS18B20 probe + LED</text>
+<text x="130.0" y="428" text-anchor="middle" font-size="12" fill="#374151">on/off thresholds</text>
+<text x="130" y="470" text-anchor="middle" font-size="11" fill="#6b7280">deviceId = pd-xxxxxxxx</text>
+<text x="130" y="486" text-anchor="middle" font-size="11" fill="#6b7280">(from chip factory ID)</text>
+<text x="130" y="508" text-anchor="middle" font-size="11" fill="#6b7280">Modes: auto · manual</text>
+<text x="130" y="524" text-anchor="middle" font-size="11" fill="#6b7280">Commands: setMode · setLed · setLimits</text>
+<text x="130" y="540" text-anchor="middle" font-size="11" fill="#6b7280">Replies with ack / ackErr</text>
+<rect x="330" y="230" width="230" height="210" rx="10" fill="#ccfbf1" stroke="#14b8a6" stroke-width="1.6"/>
+<text x="445.0" y="253" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">ESP32-S3 Gateway</text>
+<text x="445.0" y="274" text-anchor="middle" font-size="12" fill="#374151">NimBLE central (BLE UART)</text>
+<text x="445.0" y="291" text-anchor="middle" font-size="12" fill="#374151">connects to both nodes</text>
+<line x1="344" y1="298" x2="546" y2="298" stroke="#14b8a6" stroke-opacity=".5"/>
+<text x="445.0" y="314" text-anchor="middle" font-size="12" fill="#374151">Wi-Fi + MQTT over TLS</text>
+<text x="445.0" y="331" text-anchor="middle" font-size="12" fill="#374151">X.509 device cert (pd-gw-01)</text>
+<text x="445.0" y="348" text-anchor="middle" font-size="12" fill="#374151">NTP → timestamps in ms</text>
+<line x1="344" y1="355" x2="546" y2="355" stroke="#14b8a6" stroke-opacity=".5"/>
+<text x="445.0" y="371" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">Offline RAM buffer (720)</text>
+<text x="445.0" y="388" text-anchor="middle" font-size="12" fill="#374151">replays when MQTT returns</text>
+<rect x="690" y="230" width="210" height="210" rx="10" fill="#ffedd5" stroke="#f97316" stroke-width="1.6"/>
+<text x="795.0" y="253" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">AWS IoT Core</text>
+<text x="795.0" y="274" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">Topics  pigdetector/{id}/…</text>
+<text x="795.0" y="291" text-anchor="middle" font-size="12" fill="#374151">state     ↑ live</text>
+<text x="795.0" y="308" text-anchor="middle" font-size="12" fill="#374151">recovered ↑ replayed</text>
+<text x="795.0" y="325" text-anchor="middle" font-size="12" fill="#374151">cmd       ↓ commands</text>
+<line x1="704" y1="332" x2="886" y2="332" stroke="#f97316" stroke-opacity=".5"/>
+<text x="795.0" y="348" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">Rules</text>
+<text x="795.0" y="365" text-anchor="middle" font-size="12" fill="#374151">pd_live → latest + history</text>
+<text x="795.0" y="382" text-anchor="middle" font-size="12" fill="#374151">pd_recovered → history only</text>
+<text x="795.0" y="399" text-anchor="middle" font-size="12" fill="#374151">drops bad id / ts / mixed type</text>
+<rect x="970" y="230" width="180" height="210" rx="10" fill="#ffedd5" stroke="#f97316" stroke-width="1.6"/>
+<text x="1060.0" y="253" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">DynamoDB</text>
+<text x="1060.0" y="274" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">pd_nodes</text>
+<text x="1060.0" y="291" text-anchor="middle" font-size="12" fill="#374151">owner, name, pigHours</text>
+<text x="1060.0" y="308" text-anchor="middle" font-size="12" fill="#374151">(GSI byOwner)</text>
+<line x1="984" y1="315" x2="1136" y2="315" stroke="#f97316" stroke-opacity=".5"/>
+<text x="1060.0" y="331" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">pd_latest</text>
+<text x="1060.0" y="348" text-anchor="middle" font-size="12" fill="#374151">newest state per node</text>
+<line x1="984" y1="355" x2="1136" y2="355" stroke="#f97316" stroke-opacity=".5"/>
+<text x="1060.0" y="371" text-anchor="middle" font-size="12" font-weight="700" fill="#1f2937">pd_history</text>
+<text x="1060.0" y="388" text-anchor="middle" font-size="12" fill="#374151">every reading (id, ts)</text>
+<rect x="1190" y="120" width="220" height="70" rx="10" fill="#ffedd5" stroke="#f97316" stroke-width="1.6"/>
+<text x="1300.0" y="143" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">Amazon Cognito</text>
+<text x="1300.0" y="164" text-anchor="middle" font-size="12" fill="#374151">user pool pd-users · hosted login</text>
+<rect x="1190" y="230" width="220" height="70" rx="10" fill="#ffedd5" stroke="#f97316" stroke-width="1.6"/>
+<text x="1300.0" y="253" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">API Gateway (HTTP API)</text>
+<text x="1300.0" y="274" text-anchor="middle" font-size="12" fill="#374151">JWT authorizer · CORS</text>
+<rect x="1190" y="340" width="220" height="100" rx="10" fill="#ffedd5" stroke="#f97316" stroke-width="1.6"/>
+<text x="1300.0" y="363" text-anchor="middle" font-size="13" font-weight="700" fill="#1f2937">Lambda  pd-api (Node 22)</text>
+<text x="1300.0" y="384" text-anchor="middle" font-size="12" fill="#374151">/nodes  register · list · patch</text>
+<text x="1300.0" y="401" text-anchor="middle" font-size="12" fill="#374151">/nodes/{id}/history · commands</text>
+<text x="1300.0" y="418" text-anchor="middle" font-size="12" fill="#374151">/assistant</text>
+<rect x="1190" y="510" width="220" height="70" rx="10" fill="#ffedd5" stroke="#f97316" stroke-width="1.6"/>
+<text x="1300.0" y="533" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">Amazon Bedrock</text>
+<text x="1300.0" y="554" text-anchor="middle" font-size="12" fill="#374151">Nova 2 Lite (read-only Q&amp;A)</text>
+<rect x="970" y="510" width="180" height="80" rx="10" fill="#fef3c7" stroke="#f59e0b" stroke-width="1.6"/>
+<text x="1060.0" y="533" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">CloudWatch + SNS</text>
+<text x="1060.0" y="554" text-anchor="middle" font-size="12" fill="#374151">alarms → pd-alerts email</text>
+<text x="1060.0" y="571" text-anchor="middle" font-size="12" fill="#374151">rule write errors · invalid_node</text>
+<rect x="1520" y="230" width="210" height="210" rx="10" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.6"/>
+<text x="1625.0" y="253" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">Web dashboard</text>
+<text x="1625.0" y="274" text-anchor="middle" font-size="12" fill="#374151">plain HTML / CSS / JS</text>
+<line x1="1534" y1="281" x2="1716" y2="281" stroke="#3b82f6" stroke-opacity=".5"/>
+<text x="1625.0" y="297" text-anchor="middle" font-size="12" fill="#374151">polls /nodes every 5 s</text>
+<text x="1625.0" y="314" text-anchor="middle" font-size="12" fill="#374151">15-min charts per node</text>
+<text x="1625.0" y="331" text-anchor="middle" font-size="12" fill="#374151">door visits by meal window</text>
+<text x="1625.0" y="348" text-anchor="middle" font-size="12" fill="#374151">register · rename · delete</text>
+<text x="1625.0" y="365" text-anchor="middle" font-size="12" fill="#374151">send commands</text>
+<text x="1625.0" y="382" text-anchor="middle" font-size="12" fill="#374151">ask the AI assistant</text>
+<rect x="30" y="700" width="200" height="70" rx="10" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="130.0" y="723" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">GitHub repo (main)</text>
+<text x="130.0" y="744" text-anchor="middle" font-size="12" fill="#374151">fixtures/ JSON-schema contracts</text>
+<text x="130.0" y="761" text-anchor="middle" font-size="12" fill="#374151">pre-commit secret scan</text>
+<rect x="330" y="700" width="270" height="70" rx="10" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="465.0" y="723" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">GitHub Actions</text>
+<text x="465.0" y="744" text-anchor="middle" font-size="12" fill="#374151">check.yml: tests vs. fixtures</text>
+<text x="465.0" y="761" text-anchor="middle" font-size="12" fill="#374151">cloud.yml: sam build · deploy · smoke</text>
+<rect x="700" y="700" width="260" height="70" rx="10" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="830.0" y="723" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">CloudFormation  pd-stack</text>
+<text x="830.0" y="744" text-anchor="middle" font-size="12" fill="#374151">SAM template.yaml</text>
+<text x="830.0" y="761" text-anchor="middle" font-size="12" fill="#374151">via OIDC role pd-github-deploy</text>
+<rect x="1520" y="700" width="210" height="70" rx="10" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.6"/>
+<text x="1625.0" y="723" text-anchor="middle" font-size="14" font-weight="700" fill="#1f2937">Amplify Hosting</text>
+<text x="1625.0" y="744" text-anchor="middle" font-size="12" fill="#374151">publishes web/ · no build step</text>
+<path d="M232,265 L328,265" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" marker-start="url(#mb)" />
+<path d="M232,395 L328,395" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" marker-start="url(#mb)" />
+<text x="280" y="318" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2937">BLE UART</text>
+<text x="280" y="332" text-anchor="middle" font-size="10.5" fill="#6b7280">JSON state ⇄</text>
+<text x="280" y="345" text-anchor="middle" font-size="10.5" fill="#6b7280">commands</text>
+<path d="M562,280 L688,280" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" />
+<text x="625" y="266" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2937">MQTT / TLS</text>
+<text x="625" y="298" text-anchor="middle" font-size="10.5" fill="#6b7280">state · recovered</text>
+<path d="M688,385 L562,385" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)" />
+<text x="625" y="372" text-anchor="middle" font-size="10.5" fill="#6b7280">cmd (subscribed)</text>
+<path d="M902,290 L968,290" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" />
+<text x="935" y="280" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2937">rules</text>
+<path d="M1188,390 L1152,390" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" marker-start="url(#mb)" />
+<text x="1170" y="380" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1f2937">R/W</text>
+<path d="M1250,442 L1250,478 L795,478 L795,442" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)" />
+<text x="1020" y="470" text-anchor="middle" font-size="11" font-weight="700" fill="#1f2937">iot:Publish  pigdetector/{id}/cmd</text>
+<path d="M1330,442 L1330,508" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" marker-start="url(#mb)" />
+<text x="1338" y="478" text-anchor="start" font-size="10.5" fill="#6b7280">Converse</text>
+<path d="M1300,302 L1300,338" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" />
+<text x="1308" y="324" text-anchor="start" font-size="10.5" fill="#6b7280">invoke</text>
+<path d="M1300,192 L1300,228" fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mg)" />
+<text x="1308" y="214" text-anchor="start" font-size="10.5" fill="#6b7280">validates JWT</text>
+<path d="M1518,265 L1412,265" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" marker-start="url(#mb)" />
+<text x="1465" y="252" text-anchor="middle" font-size="10" font-weight="700" fill="#1f2937">REST + Bearer JWT</text>
+<path d="M1518,155 L1412,155" fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mg)" marker-start="url(#mg)" />
+<text x="1465" y="142" text-anchor="middle" font-size="10" font-weight="700" fill="#1f2937">OAuth + PKCE login</text>
+<path d="M232,735 L328,735" fill="none" stroke="#6b7280" stroke-width="2" marker-end="url(#mg)" />
+<path d="M602,735 L698,735" fill="none" stroke="#6b7280" stroke-width="2" marker-end="url(#mg)" />
+<path d="M830,698 L830,622" fill="none" stroke="#6b7280" stroke-width="2" marker-end="url(#mg)" />
+<text x="838" y="665" text-anchor="start" font-size="10.5" fill="#6b7280">provisions</text>
+<path d="M130,772 L130,818 L1625,818 L1625,772" fill="none" stroke="#6b7280" stroke-width="2" marker-end="url(#mg)" />
+<text x="870" y="810" text-anchor="middle" font-size="11" fill="#6b7280">push to main → Amplify rebuilds and publishes web/</text>
+<path d="M1625,698 L1625,442" fill="none" stroke="#6b7280" stroke-width="2" marker-end="url(#mg)" />
+<text x="1633" y="560" text-anchor="start" font-size="10.5" fill="#6b7280">serves site</text>
+<text x="30" y="852" text-anchor="start" font-size="11" fill="#6b7280">Ownership: each node belongs to one Cognito user (first to register). The API reads pd_latest / pd_history and only ever publishes to the cmd topic; sensors never hold AWS certificates.</text>
+</svg>

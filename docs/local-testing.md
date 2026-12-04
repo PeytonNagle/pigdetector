@@ -68,13 +68,13 @@ You need Node 22 (the version in `.nvmrc`) and a terminal.
 
    ```
    API  http://localhost:3000  (token "local-<name>" is user <name>)
-   Web  http://localhost:5500/?local=1
+   Web  http://localhost:5500/dashboard.html?local=1
    Simulated nodes: pd-00000001 to pd-00000004 are free to claim; pd-00000005 belongs to another account.
    ```
 
    If a port is taken, pick others: `API_PORT=3001 WEB_PORT=5501 npm run local`. The web page expects the API on port 3000 and the stack's CORS list allows port 5500, so change ports only if you must.
 
-6. **Open the app** at <http://localhost:5500/?local=1>. A dashed banner says *Local test mode: signed in as "1"*. You are user `1`, with no nodes yet.
+6. **Open the app** at <http://localhost:5500/dashboard.html?local=1>. A dashed banner says *Local test mode: signed in as "1"*. You are user `1`, with no nodes yet.
 
 ## Walkthrough
 
@@ -95,7 +95,7 @@ You need Node 22 (the version in `.nvmrc`) and a terminal.
 
 Each browser tab keeps its own login, so two tabs are two users.
 
-1. In a second tab open <http://localhost:5500/?local=2> (user `2`).
+1. In a second tab open <http://localhost:5500/dashboard.html?local=2> (user `2`).
 2. Click **Show available devices**. IDs user `1` claimed are missing from the list.
 3. In the first tab, **Remove** one device. In the second tab click **Show available devices** twice (close, then reopen). The released ID appears, and user `2` can claim it.
 
@@ -130,7 +130,7 @@ Press `Ctrl+C` in the server terminal and run `npm run local` again. All claims 
 
 | Symptom | Cause and fix |
 |---|---|
-| Page says *Log in to see your nodes.* | The address has no `?local=1`. Use <http://localhost:5500/?local=1>. Local mode only works on `localhost` or `127.0.0.1`, never on the deployed site. |
+| Page says *Log in to see your nodes.* | The address has no `?local=1`, or you opened it in a new tab. Use <http://localhost:5500/dashboard.html?local=1>. Local mode only works on `localhost` or `127.0.0.1`, never on the deployed site. |
 | *Couldn't load nodes: Failed to fetch* | The server isn't running, or the API isn't on port 3000. Check the server terminal. |
 | `EADDRINUSE` when starting | Another program uses port 3000 or 5500. Stop it, or see step 5 for other ports. |
 | `Cannot find package '@aws-sdk/…'` | Run `npm ci` inside `cloud/lambda/pd_api` (step 3). |
