@@ -45,6 +45,7 @@ function base64url(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+// PKCE stands in for a client secret, which a public browser client can't keep; state blocks forged callbacks.
 async function login() {
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const state = base64url(crypto.getRandomValues(new Uint8Array(16)));
@@ -97,6 +98,7 @@ async function finishLogin() {
 
 class SignedOut extends Error {}
 
+// API Gateway answers 401 itself for a missing or expired token, so a 401 always means log in again.
 async function api(method, path, body) {
   const res = await fetch(`${API_URL}${path}`, {
     method,

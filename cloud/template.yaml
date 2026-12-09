@@ -473,7 +473,7 @@ Resources:
 
 Outputs:
   ApiUrl:
-    Description: Base URL for web/js/config.js
+    Description: Base URL, set as API_URL in web/js/app.js
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com
   UserPoolId:
     Value: !Ref UserPool
