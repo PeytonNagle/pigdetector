@@ -102,8 +102,19 @@ async function listAvailable() {
   return reply(200, { devices });
 }
 
+const isDeviceId = (deviceId) => /^pd-[0-9a-f]{8}$/.test(deviceId ?? '');
+const badDeviceId = () => fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
+const notYours = (deviceId) => fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+const trim = (value) => (typeof value === 'string' ? value.trim() : value);
+
+// Anyone else's node reads as not found, so IDs can't be probed.
+async function getOwnedNode(sub, deviceId) {
+  const node = (await db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))).Item;
+  return node?.ownerSub === sub ? node : undefined;
+}
+
 // Returns the error response instead of throwing, so a bad body stays a 400 rather than the handler's 500.
-function parseRegisterBody({ body, isBase64Encoded }) {
+function parseObjectBody({ body, isBase64Encoded }) {
   let data;
   try {
     data = JSON.parse(isBase64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body);
@@ -113,6 +124,12 @@ function parseRegisterBody({ body, isBase64Encoded }) {
   if (typeof data !== 'object' || data === null || Array.isArray(data)) {
     return { error: fail(400, 'invalid_body', 'body must be a JSON object') };
   }
+  return { data };
+}
+
+function parseRegisterBody(event) {
+  const { data, error } = parseObjectBody(event);
+  if (error) return { error };
   const deviceId = typeof data.deviceId === 'string' ? data.deviceId.trim().toLowerCase() : data.deviceId;
   const name = typeof data.name === 'string' ? data.name.trim() : data.name;
   try {
@@ -147,7 +164,7 @@ async function registerNode(sub, event) {
 // One conditional delete, so someone else's node reads as not found. Readings stay; getHistory hides them.
 async function unregisterNode(sub, event) {
   const deviceId = event.pathParameters?.deviceId;
-  if (!/^pd-[0-9a-f]{8}$/.test(deviceId ?? '')) return fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
+  if (!isDeviceId(deviceId)) return badDeviceId();
   try {
     await db.send(new DeleteCommand({
       TableName: NODES,
@@ -156,7 +173,7 @@ async function unregisterNode(sub, event) {
       ExpressionAttributeValues: { ':sub': sub },
     }));
   } catch (err) {
-    if (err.name === 'ConditionalCheckFailedException') return fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+    if (err.name === 'ConditionalCheckFailedException') return notYours(deviceId);
     throw err;
   }
   return { statusCode: 204 };
@@ -190,6 +207,7 @@ function toFlag(value) {
   return undefined;
 }
 
+// openings=true has no default range, so one request can't read a node's whole history through the filter.
 function parseHistoryQuery(params = {}) {
   const openings = toFlag(params.openings);
   const from = toInt(params.from, openings ? NaN : 0);
@@ -233,11 +251,11 @@ async function queryReadings(deviceId, { from, to, limit }) {
 // Newest first. The node must belong to the caller; anyone else's node reads as not found.
 async function getHistory(sub, event) {
   const deviceId = event.pathParameters?.deviceId;
-  if (!/^pd-[0-9a-f]{8}$/.test(deviceId ?? '')) return fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
+  if (!isDeviceId(deviceId)) return badDeviceId();
   const query = parseHistoryQuery(event.queryStringParameters ?? undefined);
   if (!query) return fail(400, 'invalid_query', `from and to must be ms, from <= to, limit 1 to ${HISTORY_MAX}, openings true or false; openings=true needs from and to at most ${OPENINGS_SPAN_MS / 3600000} h apart`);
-  const node = (await db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))).Item;
-  if (!node || node.ownerSub !== sub) return fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
+  const node = await getOwnedNode(sub, deviceId);
+  if (!node) return notYours(deviceId);
   if (query.openings && node.type !== 'door') return fail(400, 'invalid_query', 'openings=true is for door nodes only');
   // A node can change hands, so readings from before this owner registered it stay hidden.
   const from = Math.max(query.from, node.createdAt);
@@ -245,30 +263,6 @@ async function getHistory(sub, event) {
   const range = { ...query, from };
   const items = await (query.openings ? queryOpenings(deviceId, range) : queryReadings(deviceId, range));
   return reply(200, { items: items.map((item) => toHistoryItem(item, node.pigHours)) });
-}
-
-const isDeviceId = (deviceId) => /^pd-[0-9a-f]{8}$/.test(deviceId ?? '');
-const badDeviceId = () => fail(400, 'invalid_device_id', 'deviceId must be pd- plus 8 hex digits');
-const notYours = (deviceId) => fail(404, 'node_not_found', `${deviceId} is not one of your nodes`);
-const trim = (value) => (typeof value === 'string' ? value.trim() : value);
-
-// Anyone else's node reads as not found, so IDs can't be probed.
-async function getOwnedNode(sub, deviceId) {
-  const node = (await db.send(new GetCommand({ TableName: NODES, Key: { deviceId } }))).Item;
-  return node?.ownerSub === sub ? node : undefined;
-}
-
-function parseObjectBody({ body, isBase64Encoded }) {
-  let data;
-  try {
-    data = JSON.parse(isBase64Encoded ? Buffer.from(body, 'base64').toString('utf8') : body);
-  } catch {
-    return { error: fail(400, 'invalid_body', 'body must be JSON') };
-  }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) {
-    return { error: fail(400, 'invalid_body', 'body must be a JSON object') };
-  }
-  return { data };
 }
 
 // Unlike the list, one node can't be quietly left out, so a broken one is a server error.
@@ -334,6 +328,7 @@ async function updateNode(sub, event) {
   return reply(200, toApiNode(stored, latest, Date.now()));
 }
 
+// Random, so a reply echoing this ID can't be mistaken for one to an earlier command.
 const makeCmdId = () => `c-${Array.from({ length: 8 }, () => randomInt(36).toString(36)).join('')}`;
 
 function parseCommandBody(event) {
@@ -452,6 +447,7 @@ const SYSTEM_PROMPT = [
   'Name a node by its deviceId when you refer to it. Keep answers short.',
 ].join(' ');
 
+// '<' is escaped so a node name can't close the <data> block and pose as the question.
 async function converse(question, data, timeoutMs) {
   const res = await bedrock.send(new ConverseCommand({
     modelId: MODEL_ID,
@@ -502,6 +498,7 @@ export async function handler(event) {
   try {
     const route = routes[event?.routeKey];
     if (!route) throw new Error(`no route for ${event?.routeKey}`);
+    // API Gateway's JWT authorizer already verified the token, so its sub can be trusted as the caller.
     return await route(event.requestContext.authorizer.jwt.claims.sub, event);
   } catch (err) {
     console.error(err);
