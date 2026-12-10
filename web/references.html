@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>References – PigDetector</title>
+  <meta name="description" content="Libraries, APIs, tutorials and AI tools used in PigDetector, and how each was used.">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/nav.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="bar">
+      <a class="brand" href="index.html">🐷 PigDetector</a>
+      <nav aria-label="Main">
+        <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="dashboard.html">Dashboard</a></li>
+        <li><a href="team.html">Team</a></li>
+        <li><a href="references.html" aria-current="page">References</a></li>
+        </ul>
+      </nav>
+      <div class="auth">
+        <button id="login" type="button" hidden>Log in</button>
+        <button id="logout" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <h1>References</h1>
+      <p class="lead">The libraries, services, standards and AI tools we used, and what each was for.</p>
+    </section>
+    <section class="block" aria-labelledby="fw-h">
+      <h2 id="fw-h">Firmware libraries</h2>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead><tr><th scope="col">Name</th><th scope="col">How we used it</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="https://github.com/adafruit/Adafruit_nRF52_Arduino" rel="noopener">Adafruit nRF52 Arduino core (Bluefruit)</a></th><td>BLE UART on the door and temperature nodes.</td></tr>
+            <tr><th scope="row"><a href="https://github.com/adafruit/Adafruit_TinyUSB_Arduino" rel="noopener">Adafruit TinyUSB</a></th><td>USB serial on the nRF52840 boards.</td></tr>
+            <tr><th scope="row"><a href="https://arduinojson.org" rel="noopener">ArduinoJson</a></th><td>Building and parsing the JSON messages on nodes and gateway.</td></tr>
+            <tr><th scope="row"><a href="https://github.com/PaulStoffregen/OneWire" rel="noopener">OneWire</a></th><td>Bus driver for the DS18B20 temperature probe.</td></tr>
+            <tr><th scope="row"><a href="https://github.com/milesburton/Arduino-Temperature-Control-Library" rel="noopener">DallasTemperature</a></th><td>Reading temperatures from the DS18B20.</td></tr>
+            <tr><th scope="row"><a href="https://github.com/h2zero/NimBLE-Arduino" rel="noopener">NimBLE-Arduino</a></th><td>BLE client on the ESP32-S3 gateway, connecting to both nodes.</td></tr>
+            <tr><th scope="row"><a href="https://github.com/knolleary/pubsubclient" rel="noopener">PubSubClient</a></th><td>MQTT publish and subscribe from the gateway.</td></tr>
+            <tr><th scope="row"><a href="https://github.com/espressif/arduino-esp32" rel="noopener">Arduino-ESP32 (WiFi, WiFiClientSecure, time)</a></th><td>Wi-Fi, TLS to AWS IoT Core and NTP time on the gateway.</td></tr>
+            <tr><th scope="row"><a href="https://docs.nordicsemi.com" rel="noopener">Nordic UART Service</a></th><td>The BLE service the nodes and gateway use to exchange text lines.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="block" aria-labelledby="aws-h">
+      <h2 id="aws-h">Cloud services</h2>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead><tr><th scope="col">Name</th><th scope="col">How we used it</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="https://aws.amazon.com/iot-core/" rel="noopener">AWS IoT Core</a></th><td>MQTT broker, device policy and the rules that write to DynamoDB.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/dynamodb/" rel="noopener">Amazon DynamoDB</a></th><td>Stores node ownership, latest state and history.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/lambda/" rel="noopener">AWS Lambda</a></th><td>Runs the REST API (<code>pd-api</code>, Node.js).</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/api-gateway/" rel="noopener">Amazon API Gateway (HTTP API)</a></th><td>Public HTTPS front door, with the JWT check.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/cognito/" rel="noopener">Amazon Cognito</a></th><td>Sign-up, login and logout through the hosted login page.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/bedrock/" rel="noopener">Amazon Bedrock (Nova 2 Lite)</a></th><td>Language model behind the AI assistant route.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/amplify/hosting/" rel="noopener">AWS Amplify Hosting</a></th><td>Hosts this website.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/serverless/sam/" rel="noopener">AWS SAM / CloudFormation</a></th><td>Defines and deploys the whole stack as code.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/cloudwatch/" rel="noopener">Amazon CloudWatch and SNS</a></th><td>Alarms and email alerts for failed writes and bad data.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="block" aria-labelledby="tools-h">
+      <h2 id="tools-h">Backend libraries and tooling</h2>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead><tr><th scope="col">Name</th><th scope="col">How we used it</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="https://github.com/aws/aws-sdk-js-v3" rel="noopener">AWS SDK for JavaScript v3</a></th><td>DynamoDB, IoT and Bedrock calls from the Lambda.</td></tr>
+            <tr><th scope="row"><a href="https://ajv.js.org" rel="noopener">Ajv</a></th><td>Checks API and MQTT messages against the JSON Schemas.</td></tr>
+            <tr><th scope="row"><a href="https://esbuild.github.io" rel="noopener">esbuild</a></th><td>Bundles the Lambda during <code>sam build</code>.</td></tr>
+            <tr><th scope="row"><a href="https://nodejs.org/api/test.html" rel="noopener">Node.js test runner</a></th><td>Runs the Lambda and fixture tests.</td></tr>
+            <tr><th scope="row"><a href="https://docs.github.com/actions" rel="noopener">GitHub Actions</a></th><td>Runs tests and deploys the stack.</td></tr>
+            <tr><th scope="row"><a href="https://github.com/gitleaks/gitleaks" rel="noopener">gitleaks</a></th><td>Pre-commit scan that keeps keys and certificates out of the repo.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="block" aria-labelledby="web-h">
+      <h2 id="web-h">Website</h2>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead><tr><th scope="col">Name</th><th scope="col">How we used it</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="https://developer.mozilla.org/docs/Web/API" rel="noopener">Fetch, Web Crypto and SVG (browser APIs)</a></th><td>API calls, the sign-in code challenge and the charts. The site uses no front-end framework or chart library.</td></tr>
+            <tr><th scope="row"><a href="https://www.rfc-editor.org/rfc/rfc7636" rel="noopener">OAuth 2.0 authorization code flow with PKCE (RFC 7636)</a></th><td>How the browser signs in without a stored secret.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="block" aria-labelledby="ai-h">
+      <h2 id="ai-h">AI tools</h2>
+      <div class="table-wrap">
+        <table class="plain">
+          <thead><tr><th scope="col">Name</th><th scope="col">How we used it</th></tr></thead>
+          <tbody>
+            <tr><th scope="row"><a href="https://claude.ai" rel="noopener">Claude (Anthropic)</a></th><td>Hosts the build spec (plan, contracts and task status) and helped draft code, tests, documentation and diagrams. Team members review and can explain everything submitted.</td></tr>
+            <tr><th scope="row"><a href="https://coderabbit.ai" rel="noopener">CodeRabbit</a></th><td>Automatic review comments on pull requests. It never commits; a person makes every change.</td></tr>
+            <tr><th scope="row"><a href="https://aws.amazon.com/nova/" rel="noopener">Amazon Nova 2 Lite</a></th><td>The model inside the product's assistant route, answering questions from real node data.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <p class="muted">Passwords, API keys and device certificates are never committed to the repository.</p>
+  </main>
+  <footer class="site-footer">
+    <div class="bar">
+      <span>ECE 413/513 final project · Fall 2026</span>
+      <span><a href="team.html">Team</a> · <a href="references.html">References</a></span>
+    </div>
+  </footer>
+</body>
+</html>

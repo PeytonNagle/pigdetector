@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Dashboard – PigDetector</title>
+  <meta name="description" content="Your PigDetector nodes: live readings, charts and pig visits.">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/app.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="bar">
+      <a class="brand" href="index.html">🐷 PigDetector</a>
+      <nav aria-label="Main">
+        <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="dashboard.html" aria-current="page">Dashboard</a></li>
+        <li><a href="team.html">Team</a></li>
+        <li><a href="references.html">References</a></li>
+        </ul>
+      </nav>
+      <div class="auth">
+        <button id="login" type="button" hidden>Log in</button>
+        <button id="logout" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+  <main id="main" class="narrow">
+    <h1>My nodes</h1>
+    <p id="localBanner" class="muted" hidden></p>
+    <p id="status" class="muted" role="status"></p>
+    <section id="dashboard" hidden>
+      <form id="register">
+        <input id="deviceId" placeholder="Device ID (pd-xxxxxxxx)" required aria-label="Device ID">
+        <input id="name" placeholder="Name (optional)" maxlength="40" aria-label="Name">
+        <button type="submit">Register node</button>
+      </form>
+      <p id="registerStatus" class="muted" role="status"></p>
+      <p><button id="showAvailable" class="link" type="button" aria-expanded="false" aria-controls="available">Show available devices</button></p>
+      <section id="available" class="card" hidden>
+        <h2>Available devices</h2>
+        <p id="availableStatus" class="muted" role="status"></p>
+        <ul id="availableList" class="device-list"></ul>
+        <button id="addSelected" type="button" disabled hidden>Add selected devices to my dashboard</button>
+      </section>
+      <div id="nodes"></div>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="bar">
+      <span>ECE 413/513 final project · Fall 2026</span>
+      <span><a href="team.html">Team</a> · <a href="references.html">References</a></span>
+    </div>
+  </footer>
+</body>
+</html>

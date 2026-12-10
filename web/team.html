@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team – PigDetector</title>
+  <meta name="description" content="The PigDetector team and what each member built.">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/nav.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="bar">
+      <a class="brand" href="index.html">🐷 PigDetector</a>
+      <nav aria-label="Main">
+        <ul>
+        <li><a href="index.html">Home</a></li>
+        <li><a href="dashboard.html">Dashboard</a></li>
+        <li><a href="team.html" aria-current="page">Team</a></li>
+        <li><a href="references.html">References</a></li>
+        </ul>
+      </nav>
+      <div class="auth">
+        <button id="login" type="button" hidden>Log in</button>
+        <button id="logout" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <h1>The team</h1>
+      <p class="lead">PigDetector is the ECE 413/513 final project for Fall 2026. Three of us split it along the system: the hardware, the cloud and the website.</p>
+    </section>
+    <section class="block" aria-label="Team members">
+      <div class="grid">
+        <article class="card person">
+          <div class="avatar" aria-hidden="true">W</div>
+          <h3>Wonhee Koh</h3>
+          <p class="role">IoT: nodes and gateway</p>
+          <ul>
+          <li>Built the <strong>door node</strong> and <strong>temperature node</strong> firmware on the nRF52840: reed switch and DS18B20 reading, automatic LED rules, manual mode and limits.</li>
+          <li>Built the <strong>ESP32-S3 gateway</strong>: BLE connection to both nodes, MQTT over TLS to AWS IoT Core, and relaying commands to the right node.</li>
+          <li>Added the offline buffer that holds readings and replays them when the connection returns.</li>
+          </ul>
+        </article>
+        <article class="card person">
+          <div class="avatar" aria-hidden="true">P</div>
+          <h3>Peyton Nagle</h3>
+          <p class="role">Backend: AWS cloud</p>
+          <ul>
+          <li>Built the AWS stack as code: IoT Core rules, DynamoDB tables, Cognito sign-in, API Gateway and the <code>pd-api</code> Lambda.</li>
+          <li>Wrote the REST API and its documentation, including command validation and the AI assistant route.</li>
+          <li>Set up automatic deploys, alarms and the local test server.</li>
+          </ul>
+        </article>
+        <article class="card person">
+          <div class="avatar" aria-hidden="true">N</div>
+          <h3>Nisharani Praveen</h3>
+          <p class="role">Frontend: this website</p>
+          <ul>
+          <li>Built the web app: Cognito sign-in, the dashboard with live cards, charts and pig-visit tables.</li>
+          <li>Built node registration, the available-devices list and removal.</li>
+          <li>Designed the navigation and the Home, Team and References pages.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+    <section class="block" aria-labelledby="together-h">
+      <h2 id="together-h">Working together</h2>
+      <p>We agreed the message formats first and kept them in the repo as JSON Schemas with example messages, so firmware, cloud and website could be built at the same time and still fit together. See the <a href="index.html#how">system diagram</a> for how the parts connect.</p>
+    </section>
+  </main>
+  <footer class="site-footer">
+    <div class="bar">
+      <span>ECE 413/513 final project · Fall 2026</span>
+      <span><a href="team.html">Team</a> · <a href="references.html">References</a></span>
+    </div>
+  </footer>
+</body>
+</html>

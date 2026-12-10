@@ -3,85 +3,134 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PigDetector</title>
-  <meta name="description" content="PigDetector watches your fridge door and temperature.">
-  <style>
-    :root { --bg: #fdf4f7; --card: #fff; --ink: #2a1a22; --muted: #7a5c69; --accent: #c8336e; --line: #ecd5df; }
-    @media (prefers-color-scheme: dark) {
-      :root { --bg: #1a1116; --card: #24171e; --ink: #f6e9ef; --muted: #b897a6; --accent: #ff6fa3; --line: #3a2730; }
-    }
-    * { box-sizing: border-box; }
-    body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-    main { max-width: 720px; margin: 0 auto; padding: 24px 16px; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-    h1 { margin: 0; font-size: 28px; }
-    h2 { margin: 0 0 8px; font-size: 18px; }
-    button, input { font: inherit; }
-    button { padding: 8px 16px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: pointer; }
-    input { padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: var(--ink); min-width: 0; }
-    form { display: flex; flex-wrap: wrap; gap: 8px; margin: 24px 0 8px; }
-    form input { flex: 1 1 160px; }
-    .muted { color: var(--muted); }
-    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-top: 12px; }
-    dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
-    dt { color: var(--muted); }
-    dd { margin: 0; overflow-wrap: anywhere; }
-    .chart { margin: 12px 0 0; }
-    .chart svg { display: block; width: 100%; height: 160px; background: var(--bg); border-radius: 8px; }
-    .chart .series { fill: none; stroke: var(--accent); stroke-width: 2; vector-effect: non-scaling-stroke; }
-    .chart .limit { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
-    .chart figcaption { font-size: 14px; margin-top: 4px; }
-    .visits { margin-top: 12px; border: 1px dashed var(--line); border-radius: 8px; padding: 12px; }
-    .visits h3 { margin: 0 0 8px; font-size: 16px; }
-    .visits table { width: 100%; border-collapse: collapse; font-size: 14px; }
-    .visits th { color: var(--muted); font-weight: normal; text-align: left; }
-    .visits th, .visits td { padding: 4px 8px 4px 0; border-bottom: 1px solid var(--line); }
-    .visits p { font-size: 14px; margin: 8px 0 0; }
-    .visits .bar-cell { width: 30%; }
-    .visit-bar { height: 10px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 25%, transparent); overflow: hidden; }
-    .visit-bar .pig { height: 100%; background: var(--accent); }
-    .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-    .card-head h2 { margin: 0; }
-    .danger { background: none; color: var(--accent); border: 1px solid var(--accent); padding: 4px 12px; }
-    #localBanner { background: var(--card); border: 1px dashed var(--accent); border-radius: 8px; padding: 8px 12px; }
-    .link { background: none; color: var(--accent); padding: 0; text-decoration: underline; }
-    .device-list { list-style: none; margin: 12px 0; padding: 0; }
-    .device-list li { border-bottom: 1px solid var(--line); }
-    .device-list li:last-child { border-bottom: 0; }
-    .device-list label { display: flex; align-items: center; gap: 12px; padding: 10px 4px; cursor: pointer; }
-    .device-list input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: var(--accent); }
-    .device-list code { font-size: 15px; }
-    #addSelected { width: 100%; }
-    #addSelected:disabled { opacity: .5; cursor: not-allowed; }
-    [hidden] { display: none !important; }
-  </style>
-  <script src="js/app.js" type="module"></script>
+  <title>PigDetector – smart fridge monitor</title>
+  <meta name="description" content="PigDetector watches your fridge door and temperature, flags midnight snack visits, and lets you control the sensor nodes from the web.">
+  <link rel="stylesheet" href="css/style.css">
+  <script src="js/nav.js" type="module"></script>
 </head>
 <body>
-  <main>
-    <header>
-      <h1>🐷 PigDetector</h1>
-      <button id="login" type="button" hidden>Log in</button>
-      <button id="logout" type="button" hidden>Log out</button>
-    </header>
-    <p id="localBanner" class="muted" hidden></p>
-    <p id="status" class="muted" role="status"></p>
-    <section id="dashboard" hidden>
-      <form id="register">
-        <input id="deviceId" placeholder="Device ID (pd-xxxxxxxx)" required aria-label="Device ID">
-        <input id="name" placeholder="Name (optional)" maxlength="40" aria-label="Name">
-        <button type="submit">Register node</button>
-      </form>
-      <p id="registerStatus" class="muted" role="status"></p>
-      <p><button id="showAvailable" class="link" type="button" aria-expanded="false" aria-controls="available">Show available devices</button></p>
-      <section id="available" class="card" hidden>
-        <h2>Available devices</h2>
-        <p id="availableStatus" class="muted" role="status"></p>
-        <ul id="availableList" class="device-list"></ul>
-        <button id="addSelected" type="button" disabled hidden>Add selected devices to my dashboard</button>
-      </section>
-      <div id="nodes"></div>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="bar">
+      <a class="brand" href="index.html">🐷 PigDetector</a>
+      <nav aria-label="Main">
+        <ul>
+        <li><a href="index.html" aria-current="page">Home</a></li>
+        <li><a href="dashboard.html">Dashboard</a></li>
+        <li><a href="team.html">Team</a></li>
+        <li><a href="references.html">References</a></li>
+        </ul>
+      </nav>
+      <div class="auth">
+        <button id="login" type="button" hidden>Log in</button>
+        <button id="logout" type="button" hidden>Log out</button>
+      </div>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <h1>Who's raiding the fridge?</h1>
+      <p class="lead">PigDetector watches your fridge around the clock. It tells you when the door is left open, when the temperature climbs too high, and when someone is sneaking a midnight snack.</p>
+      <div class="actions">
+        <a class="btn" href="dashboard.html">Open the dashboard</a>
+        <a class="btn ghost" href="#how">How it works</a>
+      </div>
+    </section>
+
+    <section class="block" id="app" aria-labelledby="app-h">
+      <h2 id="app-h">The app</h2>
+      <p>PigDetector is a smart-fridge monitor. Two small battery-style sensor boards sit on the fridge, a gateway passes their readings to the cloud, and this website shows them live. You can sign in, add your nodes, watch their readings and see when the "pigs" visit.</p>
+      <div class="grid">
+        <article class="card">
+          <h3>📊 Live dashboard</h3>
+          <p class="muted">Each node has its own card with its latest reading, mode, LED state, last report time and a 15-minute chart.</p>
+        </article>
+        <article class="card">
+          <h3>🌙 Pig visits</h3>
+          <p class="muted">Door openings are counted by time of day (midnight snack, breakfast, lunch…). Openings inside your chosen pig hours are flagged as pig visits.</p>
+        </article>
+        <article class="card">
+          <h3>🎛️ Control from anywhere</h3>
+          <p class="muted">Commands go from the website through AWS and the gateway to the right node. The node confirms what it actually did.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="block" id="sensors" aria-labelledby="sensors-h">
+      <h2 id="sensors-h">Sensors and outputs</h2>
+      <p>Two nodes, each built on an nRF52840 board, give two sensors and two outputs.</p>
+      <div class="table-wrap">
+        <table class="plain stack">
+          <thead><tr><th scope="col">Node</th><th scope="col">Sensor (input)</th><th scope="col">Output</th><th scope="col">What it reports</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Door node</th><td data-label="Sensor (input)">Reed switch (magnet) that notices the fridge door opening and closing</td><td data-label="Output">LED</td><td data-label="Reports">Door open or closed, and how many seconds it has been open</td></tr>
+            <tr><th scope="row">Temperature node</th><td data-label="Sensor (input)">DS18B20 digital temperature probe</td><td data-label="Output">LED</td><td data-label="Reports">Temperature in °C (or "no reading" if the probe fails)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted">Both nodes also report their mode (auto or manual), their LED state and their limit setting about every 2 seconds.</p>
+    </section>
+
+    <section class="block" id="rules" aria-labelledby="rules-h">
+      <h2 id="rules-h">What it controls automatically</h2>
+      <p>In <strong>auto</strong> mode each node decides for itself, with no cloud needed:</p>
+      <div class="grid">
+        <article class="card">
+          <h3>🚪 Door node</h3>
+          <ul>
+            <li>LED turns <strong>on</strong> when the door has been open for at least the open limit (30 s to start).</li>
+            <li>LED turns <strong>off</strong> as soon as the door closes.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>🌡️ Temperature node</h3>
+          <ul>
+            <li>LED turns <strong>on</strong> when the temperature reaches the limit.</li>
+            <li>LED turns <strong>off</strong> once it falls 1 °C below the limit, so it doesn't flicker.</li>
+            <li>If the probe fails, the LED keeps its last state.</li>
+          </ul>
+        </article>
+        <article class="card">
+          <h3>🖐️ Manual override</h3>
+          <ul>
+            <li><code>setMode</code> switches a node between auto and manual.</li>
+            <li><code>setLed</code> turns the LED on or off, in manual mode only.</li>
+            <li><code>setLimits</code> changes the open-time or temperature limit.</li>
+            <li>Switching back to auto restores sensor-based control.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <section class="block" id="how" aria-labelledby="how-h">
+      <h2 id="how-h">How the system connects</h2>
+      <p>Readings travel left to right through these six steps. Commands take the same path in reverse: website → API → IoT Core → gateway → node.</p>
+      <ol class="flow">
+        <li><strong>Sensor nodes</strong>nRF52840 door node and temperature node.<span class="via">Talk to the gateway over BLE (Bluetooth Low Energy), sending JSON.</span></li>
+        <li><strong>Gateway</strong>ESP32-S3 board that listens to both nodes.<span class="via">Publishes to AWS over Wi-Fi with MQTT over TLS. It keeps readings in memory if the connection drops and sends them when it returns.</span></li>
+        <li><strong>AWS IoT Core</strong>Receives each node's messages on its own topic.<span class="via">IoT rules write every message to DynamoDB.</span></li>
+        <li><strong>DynamoDB</strong>Stores each node's latest state, its full history and who owns it.<span class="via">Read by the API on demand.</span></li>
+        <li><strong>API Gateway + Lambda</strong>REST API that checks your Cognito login first.<span class="via">Returns node data, and publishes commands back to IoT Core.</span></li>
+        <li><strong>This website</strong>Plain HTML, CSS and JavaScript hosted on AWS Amplify.<span class="via">Calls the API over HTTPS with your login token every 5 seconds.</span></li>
+      </ol>
+      <figure class="diagram">
+        <div class="scroll" tabindex="0" role="region" aria-label="Full system diagram, scrollable">
+          <img src="img/system-diagram.svg" width="1770" height="860" alt="System diagram. Door and temperature nodes send readings over BLE to the ESP32-S3 gateway, which publishes over MQTT/TLS to AWS IoT Core. IoT rules write to DynamoDB tables. A Lambda behind API Gateway, protected by Cognito, reads DynamoDB and serves the web dashboard. Commands flow back from the Lambda through IoT Core and the gateway to the nodes.">
+        </div>
+        <figcaption>Full system diagram. <a href="img/system-diagram.svg">Open full size</a>.</figcaption>
+      </figure>
+    </section>
+
+    <section class="block" aria-labelledby="more-h">
+      <h2 id="more-h">Learn more</h2>
+      <p>Meet the people who built each part on the <a href="team.html">team page</a>, or see the libraries, services and AI tools we used on the <a href="references.html">references page</a>.</p>
     </section>
   </main>
+  <footer class="site-footer">
+    <div class="bar">
+      <span>ECE 413/513 final project · Fall 2026</span>
+      <span><a href="team.html">Team</a> · <a href="references.html">References</a></span>
+    </div>
+  </footer>
 </body>
 </html>

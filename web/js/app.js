@@ -1,11 +1,6 @@
-const AUTH_URL = 'https://pigdetector-828411126105.auth.us-west-1.amazoncognito.com';
-const CLIENT_ID = '53ag8m9ir3lggeb4qo0p53arbp';
-// ?local=<name> on localhost talks to the local test server (cloud/lambda/pd_api/local) as user <name>,
-// with no Cognito. It is ignored on any other host, so the deployed site can't be put in this mode.
-const LOCAL = ['localhost', '127.0.0.1'].includes(location.hostname) ? new URLSearchParams(location.search).get('local') : null;
-const API_URL = LOCAL ? 'http://localhost:3000' : 'https://z8c550rufd.execute-api.us-west-1.amazonaws.com';
-const REDIRECT_URI = `${location.origin}/`;
-const LOGOUT_URI = `${location.origin}/index.html`;
+import { API_URL, LOCAL } from './auth.js';
+import { syncNav } from './nav.js';
+
 const POLL_MS = 5000;
 const CHART_WINDOW_MS = 15 * 60 * 1000;
 const CHART = { w: 600, h: 160, pad: 4 };
@@ -116,8 +111,7 @@ async function api(method, path, body) {
 }
 
 function show(signedIn, message = '') {
-  $('login').hidden = signedIn;
-  $('logout').hidden = !signedIn;
+  syncNav();
   $('dashboard').hidden = !signedIn;
   $('status').textContent = message;
 }
@@ -469,26 +463,16 @@ async function addSelected() {
 
 $('showAvailable').addEventListener('click', showAvailable);
 $('addSelected').addEventListener('click', addSelected);
-$('login').addEventListener('click', () => login().catch((err) => show(false, `Couldn't start login: ${err.message}`)));
-$('logout').addEventListener('click', logout);
 $('register').addEventListener('submit', register);
 
 if (LOCAL) {
-  sessionStorage.setItem('idToken', `local-${LOCAL}`);
   $('localBanner').textContent = `Local test mode: signed in as "${LOCAL}". The data is fake and resets when the local server restarts.`;
   $('localBanner').hidden = false;
-} else if (sessionStorage.getItem('idToken')?.startsWith('local-')) {
-  sessionStorage.removeItem('idToken');
 }
-try {
-  await finishLogin();
-} catch (err) {
-  sessionStorage.removeItem('idToken');
-  show(false, err.message);
-}
+// Sign-in itself finishes on callback.html, which leaves the token in sessionStorage.
 if (sessionStorage.getItem('idToken')) {
   show(true, 'Loading…');
   poll();
-} else if (!$('status').textContent) {
+} else {
   show(false, 'Log in to see your nodes.');
 }

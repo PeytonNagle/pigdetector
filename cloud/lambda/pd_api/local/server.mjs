@@ -186,6 +186,6 @@ http.createServer(async (req, res) => {
   }
   res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' }).end(content);
 }).listen(WEB_PORT, () => {
-  console.log(`Web  http://localhost:${WEB_PORT}/?local=1`);
+  console.log(`Web  http://localhost:${WEB_PORT}/dashboard.html?local=1`);
   console.log('Simulated nodes: pd-00000001 to pd-00000004 are free to claim; pd-00000005 belongs to another account.');
 });
