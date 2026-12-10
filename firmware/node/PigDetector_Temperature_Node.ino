@@ -10,21 +10,26 @@
 // PigDetector nRF52840 Temperature Node
 // Auto / Manual / Limits / ACK
 // BLE Transmission Retry Fix
+// HW-7: Command Validation Fix
 // ========================================
 
-// Hardware
+// Hardware pins
 const int SENSOR_PIN = 7;
 const int LED_PIN = 5;
 
-// Default thresholds
+// Default temperature thresholds
 float tempOn = 18.0f;
 float tempOff = 17.0f;
+
+// Allowed threshold range (HW-7)
+const float TEMP_LIMIT_MIN = -30.0f;
+const float TEMP_LIMIT_MAX = 20.0f;
 
 // Temperature sensor
 OneWire oneWire(SENSOR_PIN);
 DallasTemperature sensors(&oneWire);
 
-// BLE
+// BLE UART
 BLEUart bleuart;
 
 // Device state
@@ -50,7 +55,7 @@ const unsigned long BLE_CHUNK_TIMEOUT = 3000;
 const unsigned long BLE_MESSAGE_GAP = 200;
 
 // ========================================
-// LED control
+// LED Control
 // ========================================
 
 void applyLed() {
@@ -69,6 +74,10 @@ void updateAutoLed() {
     return;
   }
 
+  // Hysteresis:
+  // LED ON when temperature >= tempOn
+  // LED OFF when temperature < tempOff
+
   if (currentTemp >= tempOn) {
     ledState = true;
   }
@@ -80,10 +89,7 @@ void updateAutoLed() {
 }
 
 // ========================================
-// Reliable BLE message transmission
-//
-// Handle partial writes and temporary
-// transmission buffer exhaustion.
+// Reliable BLE Transmission
 // ========================================
 
 bool sendBLEMessage(const String& message) {
@@ -105,7 +111,6 @@ bool sendBLEMessage(const String& message) {
   size_t position = 0;
 
   while (position < totalLength) {
-
     size_t remaining =
       totalLength - position;
 
@@ -115,12 +120,9 @@ bool sendBLEMessage(const String& message) {
         : BLE_CHUNK_SIZE;
 
     size_t chunkWritten = 0;
-
     unsigned long chunkStart = millis();
 
-    // Retry until this chunk is fully accepted
     while (chunkWritten < chunkSize) {
-
       if (
         !Bluefruit.connected() ||
         !bleuart.notifyEnabled()
@@ -153,7 +155,6 @@ bool sendBLEMessage(const String& message) {
         continue;
       }
 
-      // No space available: retry after delay
       if (
         millis() - chunkStart >=
         BLE_CHUNK_TIMEOUT
@@ -175,7 +176,7 @@ bool sendBLEMessage(const String& message) {
 
     position += chunkSize;
 
-    // Give the BLE stack time between packets
+    // Allow the BLE stack to drain
     delay(BLE_CHUNK_GAP);
   }
 
@@ -183,7 +184,7 @@ bool sendBLEMessage(const String& message) {
 }
 
 // ========================================
-// ACK transmission
+// Send Command ACK
 // ========================================
 
 void sendAck(
@@ -212,7 +213,7 @@ void sendAck(
   Serial.print("ACK Prepared: ");
   Serial.print(packet);
 
-  // Allow previous telemetry to drain
+  // Give previous telemetry time to drain
   delay(BLE_MESSAGE_GAP);
 
   bool sent = sendBLEMessage(packet);
@@ -228,13 +229,13 @@ void sendAck(
     );
   }
 
-  // Prevent immediate telemetry after ACK
+  // Avoid immediate telemetry after ACK
   delay(BLE_MESSAGE_GAP);
   lastSendTime = millis();
 }
 
 // ========================================
-// Process incoming JSON commands
+// Process Incoming JSON Commands
 // ========================================
 
 void processCommand(String command) {
@@ -256,7 +257,7 @@ void processCommand(String command) {
     sendAck(
       "",
       false,
-      "invalid_json"
+      "invalid"
     );
 
     return;
@@ -271,7 +272,7 @@ void processCommand(String command) {
   String action =
     doc["action"] | "";
 
-  // Ignore commands for other devices
+  // Ignore commands addressed to other devices
   if (
     targetId.length() > 0 &&
     targetId != String(deviceId)
@@ -284,7 +285,7 @@ void processCommand(String command) {
   }
 
   // ====================================
-  // setMode
+  // setMode: auto / manual
   // ====================================
 
   if (action == "setMode") {
@@ -317,21 +318,23 @@ void processCommand(String command) {
       sendAck(
         cmdId,
         false,
-        "invalid_mode"
+        "invalid"
       );
     }
   }
 
   // ====================================
-  // setLed
+  // setLed: manual mode only
   // ====================================
 
   else if (action == "setLed") {
     if (!manualMode) {
+      // HW-7:
+      // Use the agreed error code "auto_mode"
       sendAck(
         cmdId,
         false,
-        "manual_mode_required"
+        "auto_mode"
       );
 
       return;
@@ -341,7 +344,7 @@ void processCommand(String command) {
       sendAck(
         cmdId,
         false,
-        "invalid_led_value"
+        "invalid"
       );
 
       return;
@@ -353,7 +356,6 @@ void processCommand(String command) {
     applyLed();
 
     Serial.print("Manual LED: ");
-
     Serial.println(
       ledState ? "ON" : "OFF"
     );
@@ -362,7 +364,7 @@ void processCommand(String command) {
   }
 
   // ====================================
-  // setLimits
+  // setLimits: temperature threshold
   // ====================================
 
   else if (action == "setLimits") {
@@ -379,7 +381,7 @@ void processCommand(String command) {
       sendAck(
         cmdId,
         false,
-        "invalid_temp_limit"
+        "invalid"
       );
 
       return;
@@ -388,15 +390,17 @@ void processCommand(String command) {
     float newLimit =
       threshold.as<float>();
 
+    // HW-7:
+    // Only allow -30 to +20 degrees Celsius
     if (
       !isfinite(newLimit) ||
-      newLimit < -54.0f ||
-      newLimit > 125.0f
+      newLimit < TEMP_LIMIT_MIN ||
+      newLimit > TEMP_LIMIT_MAX
     ) {
       sendAck(
         cmdId,
         false,
-        "temp_limit_out_of_range"
+        "invalid"
       );
 
       return;
@@ -421,25 +425,25 @@ void processCommand(String command) {
   }
 
   // ====================================
-  // Unknown command
+  // Unknown action
   // ====================================
 
   else {
     sendAck(
       cmdId,
       false,
-      "unknown_action"
+      "invalid"
     );
   }
 }
 
 // ========================================
-// Read Serial Monitor commands
+// Read Serial Monitor Commands
 // ========================================
 
 void readSerialCommands() {
   while (Serial.available()) {
-    char c = Serial.read();
+    char c = (char)Serial.read();
 
     if (c == '\n') {
       String command = serialBuffer;
@@ -464,7 +468,7 @@ void readSerialCommands() {
 }
 
 // ========================================
-// Read BLE commands from ESP32-S3
+// Read BLE Commands from ESP32-S3
 // ========================================
 
 void readBleCommands() {
@@ -494,7 +498,7 @@ void readBleCommands() {
 }
 
 // ========================================
-// Measure and publish temperature
+// Measure and Send Temperature
 // ========================================
 
 void sendTemperature() {
@@ -503,9 +507,7 @@ void sendTemperature() {
   currentTemp =
     sensors.getTempCByIndex(0);
 
-  if (
-    currentTemp == DEVICE_DISCONNECTED_C
-  ) {
+  if (currentTemp == DEVICE_DISCONNECTED_C) {
     Serial.println(
       "ERROR: DS18B20 disconnected"
     );
@@ -542,7 +544,7 @@ void sendTemperature() {
   Serial.print("OFF threshold: ");
   Serial.println(tempOff, 2);
 
-  // Preserve existing gateway packet format
+  // Keep the existing gateway-compatible packet
   String packet =
     "TEMP," +
     String(currentTemp, 2) +
@@ -554,8 +556,7 @@ void sendTemperature() {
     Bluefruit.connected() &&
     bleuart.notifyEnabled()
   ) {
-    bool sent =
-      sendBLEMessage(packet);
+    bool sent = sendBLEMessage(packet);
 
     if (sent) {
       Serial.print("BLE Sent: ");
@@ -586,7 +587,7 @@ void setup() {
 
   sensors.begin();
 
-  // Factory device ID
+  // Generate unique factory-based device ID
   uint32_t factoryId =
     NRF_FICR->DEVICEID[0];
 
@@ -651,7 +652,7 @@ void setup() {
 }
 
 // ========================================
-// Main loop
+// Main Loop
 // ========================================
 
 void loop() {

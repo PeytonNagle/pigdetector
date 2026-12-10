@@ -11,4 +11,4 @@ Local only. Git ignores everything here except this file. Never `git add -f` in 
 | `pd-fake-gw/certificate-arn.txt` | The certificate's ARN, for deactivating or deleting it | No |
 | `pd-gw-01.csr` | Wonhee's signing request for the real gateway, once it arrives | No |
 
-Used by `cloud/tools/fake_gateway.mjs` through `FAKE_GW_CERT_DIR` in `.env`. Lost or leaked? Deactivate the certificate and make a new one (see the build spec's IoT tab, Certificates).
+Used to connect as the test thing `pd-fake-gw`, which may publish only for `pd-0000…` IDs. `FAKE_GW_CERT_DIR` in `.env` points here. Lost or leaked? Deactivate the certificate and make a new one (see the build spec's IoT tab, Certificates).
