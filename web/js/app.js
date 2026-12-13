@@ -120,6 +120,7 @@ function show(signedIn, message = '') {
 function signOutLocally(message) {
   clearTimeout(pollTimer);
   sessionStorage.removeItem('idToken');
+  chat.clear();
   show(false, message);
 }
 
@@ -332,7 +333,6 @@ function makeControls(node) {
     panel.led.textContent = on ? 'On' : 'Off';
     runCommand(node.deviceId, { action: 'setLed', led: on }, `Turning the LED ${on ? 'on' : 'off'}…`, `LED turned ${on ? 'on' : 'off'}.`);
   });
-  panel.limit.addEventListener('input', () => { panel.limit.dataset.dirty = '1'; });
   panel.form.addEventListener('submit', (event) => {
     event.preventDefault();
     const { value, error } = parseLimit(spec, panel.limit.value);
@@ -342,7 +342,6 @@ function makeControls(node) {
       { action: 'setLimits', limits: { [spec.key]: value } },
       `Setting the ${spec.label.toLowerCase()} to ${value} ${spec.unit}…`,
       `${spec.label} is now ${value} ${spec.unit}.`,
-      () => delete panel.limit.dataset.dirty,
     );
   });
   panels.set(node.deviceId, panel);
@@ -371,8 +370,8 @@ function syncControls(node) {
     for (const radio of panel.radios) radio.checked = radio.value === state.mode;
     panel.led.setAttribute('aria-checked', String(state.led === true));
     panel.led.textContent = state.led === true ? 'On' : 'Off';
-    // A limit the user is typing is theirs until they send it or leave the box.
-    if (!panel.limit.dataset.dirty && document.activeElement !== panel.limit) panel.limit.value = state.limits?.[panel.spec.key] ?? '';
+    // A limit the user is typing is theirs until they leave the form (the box or its Set button).
+    if (!panel.form.contains(document.activeElement)) panel.limit.value = state.limits?.[panel.spec.key] ?? '';
   }
   for (const radio of panel.radios) radio.disabled = working;
   panel.led.disabled = working || !manual;
@@ -409,7 +408,7 @@ async function sendCommand(deviceId, body) {
   throw new NoAnswer();
 }
 
-async function runCommand(deviceId, body, working, done, onSuccess) {
+async function runCommand(deviceId, body, working, done) {
   if (busy.has(deviceId)) return;
   const panel = panels.get(deviceId);
   const focused = panel?.el.contains(document.activeElement) ? document.activeElement : null;
@@ -421,7 +420,6 @@ async function runCommand(deviceId, body, working, done, onSuccess) {
     const node = nodes.find((n) => n.deviceId === deviceId);
     // Show the node's own reply now instead of waiting for the next poll.
     if (node) node.latest = { ...node.latest, ...Object.fromEntries(Object.entries(answer).filter(([key]) => key !== 'source')) };
-    onSuccess?.();
     setCommandStatus(deviceId, done, 'ok');
   } catch (err) {
     if (err instanceof SignedOut) {
@@ -735,7 +733,7 @@ async function addSelected() {
   }
 }
 
-initChat({
+const chat = initChat({
   ask: (question) => api('POST', '/assistant', { question }),
   isSignedOut: (err) => err instanceof SignedOut,
   onSignedOut: () => signOutLocally('Your session expired. Log in again.'),
