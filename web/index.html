@@ -55,7 +55,7 @@
 
     <section class="block" id="app" aria-labelledby="app-h">
       <h2 id="app-h">The app</h2>
-      <p>PigDetector is a smart-fridge monitor. Two small battery-style sensor boards sit on the fridge, a gateway passes their readings to the cloud, and this website shows them live. You can sign in, add your nodes, watch their readings and see when the "pigs" visit.</p>
+      <p>PigDetector is a smart-fridge monitor. Two small sensor boards sit on the fridge, a gateway passes their readings to the cloud, and this website shows them live. You can sign in, add your nodes, watch their readings and see when the "pigs" visit.</p>
       <div class="grid">
         <article class="card">
           <h3>📊 Live dashboard</h3>
@@ -63,7 +63,7 @@
         </article>
         <article class="card">
           <h3>🌙 Pig visits</h3>
-          <p class="muted">Door openings are counted by time of day (midnight snack, breakfast, lunch…). Openings inside your chosen pig hours are flagged as pig visits.</p>
+          <p class="muted">Door openings are counted by time of day (midnight snack, breakfast, lunch…). Openings inside a door node's pig hours are flagged as pig visits.</p>
         </article>
         <article class="card">
           <h3>🎛️ Control from anywhere</h3>
@@ -124,7 +124,7 @@
       <ol class="flow">
         <li><strong>Sensor nodes</strong>nRF52840 door node and temperature node.<span class="via">Talk to the gateway over BLE (Bluetooth Low Energy), sending JSON.</span></li>
         <li><strong>Gateway</strong>ESP32-S3 board that listens to both nodes.<span class="via">Publishes to AWS over Wi-Fi with MQTT over TLS. It keeps readings in memory if the connection drops and sends them when it returns.</span></li>
-        <li><strong>AWS IoT Core</strong>Receives each node's messages on its own topic.<span class="via">IoT rules write every message to DynamoDB.</span></li>
+        <li><strong>AWS IoT Core</strong>Receives each node's messages on its own topic.<span class="via">IoT rules write live readings to the latest-state and history tables, and recovered readings to history only.</span></li>
         <li><strong>DynamoDB</strong>Stores each node's latest state, its full history and who owns it.<span class="via">Read by the API on demand.</span></li>
         <li><strong>API Gateway + Lambda</strong>REST API that checks your Cognito login first.<span class="via">Returns node data, and publishes commands back to IoT Core.</span></li>
         <li><strong>This website</strong>Plain HTML, CSS and JavaScript hosted on AWS Amplify.<span class="via">Calls the API over HTTPS with your login token every 5 seconds.</span></li>
@@ -139,7 +139,7 @@
 
     <section class="block" aria-labelledby="more-h">
       <h2 id="more-h">Learn more</h2>
-      <p>Meet the people who built each part on the <a href="team.html">team page</a>, or see the libraries, services and AI tools we used on the <a href="references.html">references page</a>.</p>
+      <p>PigDetector was built by Wonhee Koh (sensor nodes and gateway), Peyton Nagle (AWS backend) and Nisharani Praveen (website). See exactly what each person built on the <a href="team.html">team page</a>, or see the libraries, services and AI tools we used on the <a href="references.html">references page</a>.</p>
     </section>
   </main>
   <footer class="site-footer">
