@@ -33,6 +33,7 @@ function save(messages) {
 }
 
 // ask(question) resolves { answer }. isSignedOut(err) says the token expired; onSignedOut() sends the user back to log in.
+// Returns { clear }, which app.js calls on sign-out so the next user of this tab can't read the log.
 export function initChat({ ask, isSignedOut, onSignedOut }) {
   const toggle = $('chatToggle');
   const panel = $('chatPanel');
@@ -57,6 +58,12 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
     for (const m of messages) addBubble(m.role, m.text);
     suggestions.hidden = messages.length > 0;
     log.scrollTop = log.scrollHeight;
+  }
+
+  function clear() {
+    messages = [];
+    save(messages);
+    render();
   }
 
   function updateCount() {
@@ -93,11 +100,7 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
       const { answer } = await ask(question);
       messages.push({ role: 'assistant', text: answer });
     } catch (err) {
-      if (isSignedOut(err)) {
-        messages = [];
-        save(messages);
-        return onSignedOut();
-      }
+      if (isSignedOut(err)) return onSignedOut();
       messages.push({ role: 'error', text: ERRORS[err.code] ?? `The assistant couldn't answer: ${err.message}` });
       if (!input.value) input.value = question; // so a failed question can be sent again with one click
     } finally {
@@ -115,9 +118,7 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
   });
   $('chatClear').addEventListener('click', () => {
     if (waiting) return;
-    messages = [];
-    save(messages);
-    render();
+    clear();
     input.focus();
   });
   panel.addEventListener('keydown', (event) => {
@@ -147,4 +148,5 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
   input.maxLength = MAX_CHARS;
   render();
   updateCount();
+  return { clear };
 }
