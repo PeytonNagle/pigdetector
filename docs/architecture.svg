@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1620 790" width="1620" height="790" font-family="Helvetica, Arial, sans-serif">
+<defs><marker id="mb" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/></marker><marker id="mo" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#ea580c"/></marker><marker id="mg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/></marker></defs>
+<rect width="1620" height="790" fill="#ffffff"/>
+<text x="30" y="38" font-size="24" font-weight="700" fill="#1f2937">PigDetector – architecture</text>
+<text x="30" y="60" font-size="13" fill="#6b7280">Door + temperature nodes → BLE → ESP32-S3 gateway → AWS IoT Core → DynamoDB → API Gateway + Lambda → web dashboard (with control commands flowing back)</text>
+<path d="M1130,34 L1166,34" stroke="#2563eb" stroke-width="2"/><text x="1174" y="38" font-size="12" fill="#374151">telemetry / data</text>
+<path d="M1290,34 L1326,34" stroke="#ea580c" stroke-width="2"/><text x="1334" y="38" font-size="12" fill="#374151">commands</text>
+<path d="M1410,34 L1446,34" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4"/><text x="1454" y="38" font-size="12" fill="#374151">auth / ops</text>
+<rect x="20" y="90" width="430" height="430" rx="14" fill="#f9fafb" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="3 0"/>
+<text x="34" y="112" font-size="12.5" font-weight="700" fill="#6b7280" letter-spacing=".5">FIELD · the fridge</text>
+<rect x="465" y="90" width="820" height="660" rx="14" fill="#f5f8ff" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="3 0"/>
+<text x="479" y="112" font-size="12.5" font-weight="700" fill="#2563eb" letter-spacing=".5">AWS · us-west-1</text>
+<rect x="1305" y="90" width="295" height="430" rx="14" fill="#fff8f3" stroke="#ea580c" stroke-width="1.5" stroke-dasharray="3 0"/>
+<text x="1319" y="112" font-size="12.5" font-weight="700" fill="#ea580c" letter-spacing=".5">USER</text>
+<rect x="40" y="190" width="170" height="80" rx="8" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="125.0" y="212" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Door node</text>
+<text x="125.0" y="231" text-anchor="middle" font-size="11.5" fill="#4b5563">nRF52840 · reed switch</text>
+<text x="125.0" y="247" text-anchor="middle" font-size="11.5" fill="#4b5563">LED · open-time limit</text>
+<rect x="40" y="330" width="170" height="80" rx="8" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="125.0" y="352" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Temperature node</text>
+<text x="125.0" y="371" text-anchor="middle" font-size="11.5" fill="#4b5563">nRF52840 · DS18B20</text>
+<text x="125.0" y="387" text-anchor="middle" font-size="11.5" fill="#4b5563">LED · temp limit</text>
+<rect x="260" y="200" width="170" height="210" rx="8" fill="#eef2ff" stroke="#6366f1" stroke-width="1.5"/>
+<text x="345.0" y="222" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Gateway</text>
+<text x="345.0" y="241" text-anchor="middle" font-size="11.5" fill="#4b5563">ESP32-S3</text>
+<text x="345.0" y="257" text-anchor="middle" font-size="11.5" fill="#4b5563">BLE central ⇄ MQTT/TLS</text>
+<text x="345.0" y="273" text-anchor="middle" font-size="11.5" fill="#4b5563">publishes state</text>
+<text x="345.0" y="289" text-anchor="middle" font-size="11.5" fill="#4b5563">holds readings during</text>
+<text x="345.0" y="305" text-anchor="middle" font-size="11.5" fill="#4b5563">an outage, resends as</text>
+<text x="345.0" y="321" text-anchor="middle" font-size="11.5" fill="#4b5563">/recovered</text>
+<text x="345.0" y="337" text-anchor="middle" font-size="11.5" fill="#4b5563">relays commands to nodes</text>
+<path d="M210,215 L260,215" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M260,250 L210,250" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)"/>
+<path d="M210,355 L260,355" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M260,390 L210,390" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)"/>
+<text x="235" y="207" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">BLE</text>
+<text x="235" y="243" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">BLE</text>
+<text x="235" y="347" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">BLE</text>
+<text x="235" y="383" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">BLE</text>
+<rect x="480" y="120" width="280" height="420" rx="14" fill="#fff" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="3 0"/>
+<text x="494" y="142" font-size="12.5" font-weight="700" fill="#2563eb" letter-spacing=".5">AWS IoT Core</text>
+<rect x="500" y="150" width="240" height="46" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<text x="620.0" y="172" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">pigdetector/{id}/state</text>
+<text x="620.0" y="191" text-anchor="middle" font-size="11.5" fill="#4b5563">live readings</text>
+<rect x="500" y="210" width="240" height="46" rx="8" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.5"/>
+<text x="620.0" y="232" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">rule pd_live</text>
+<text x="620.0" y="251" text-anchor="middle" font-size="11.5" fill="#4b5563">validate · tag source=live</text>
+<rect x="500" y="278" width="240" height="46" rx="8" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+<text x="620.0" y="300" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">pigdetector/{id}/recovered</text>
+<text x="620.0" y="319" text-anchor="middle" font-size="11.5" fill="#4b5563">old readings, original ts</text>
+<rect x="500" y="338" width="240" height="46" rx="8" fill="#dbeafe" stroke="#60a5fa" stroke-width="1.5"/>
+<text x="620.0" y="360" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">rule pd_recovered</text>
+<text x="620.0" y="379" text-anchor="middle" font-size="11.5" fill="#4b5563">history only</text>
+<rect x="500" y="462" width="240" height="46" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+<text x="620.0" y="484" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">pigdetector/{id}/cmd</text>
+<text x="620.0" y="503" text-anchor="middle" font-size="11.5" fill="#4b5563">setMode · setLed · setLimits</text>
+<path d="M620,196 L620,210" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M620,324 L620,338" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M430,230 L460,230 L460,173 L500,173" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M430,300 L460,300 L460,301 L500,301" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M500,485 L345,485 L345,410" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)"/>
+<text x="420" y="478" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">subscribe (QoS 1)</text>
+<rect x="800" y="120" width="220" height="330" rx="14" fill="#fff" stroke="#2563eb" stroke-width="1.5" stroke-dasharray="3 0"/>
+<text x="814" y="142" font-size="12.5" font-weight="700" fill="#2563eb" letter-spacing=".5">DynamoDB</text>
+<rect x="815" y="146" width="190" height="84" rx="8" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="910.0" y="168" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">pd_nodes</text>
+<text x="910.0" y="187" text-anchor="middle" font-size="11.5" fill="#4b5563">deviceId → owner, type,</text>
+<text x="910.0" y="203" text-anchor="middle" font-size="11.5" fill="#4b5563">name, pigHours</text>
+<text x="910.0" y="219" text-anchor="middle" font-size="11.5" fill="#4b5563">index byOwner</text>
+<rect x="815" y="240" width="190" height="64" rx="8" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="910.0" y="262" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">pd_latest</text>
+<text x="910.0" y="281" text-anchor="middle" font-size="11.5" fill="#4b5563">current state per node</text>
+<text x="910.0" y="297" text-anchor="middle" font-size="11.5" fill="#4b5563">(limits, mode, LED, ack)</text>
+<rect x="815" y="316" width="190" height="64" rx="8" fill="#fff" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="910.0" y="338" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">pd_history</text>
+<text x="910.0" y="357" text-anchor="middle" font-size="11.5" fill="#4b5563">deviceId + ts, kept forever</text>
+<text x="910.0" y="373" text-anchor="middle" font-size="11.5" fill="#4b5563">live + recovered rows</text>
+<path d="M740,233 L775,233 L775,272 L815,272" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M775,272 L775,348 L815,348" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<path d="M740,361 L815,361" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<rect x="1060" y="150" width="200" height="74" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
+<text x="1160.0" y="172" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">API Gateway (HTTP API)</text>
+<text x="1160.0" y="191" text-anchor="middle" font-size="11.5" fill="#4b5563">JWT authorizer</text>
+<text x="1160.0" y="207" text-anchor="middle" font-size="11.5" fill="#4b5563">rejects bad token → 401</text>
+<rect x="1060" y="262" width="200" height="150" rx="8" fill="#ecfdf5" stroke="#34d399" stroke-width="1.5"/>
+<text x="1160.0" y="284" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Lambda pd-api</text>
+<text x="1160.0" y="303" text-anchor="middle" font-size="11.5" fill="#4b5563">Node 22</text>
+<text x="1160.0" y="319" text-anchor="middle" font-size="11.5" fill="#4b5563">GET/POST/PATCH/DELETE /nodes</text>
+<text x="1160.0" y="335" text-anchor="middle" font-size="11.5" fill="#4b5563">GET /nodes/{id}/history</text>
+<text x="1160.0" y="351" text-anchor="middle" font-size="11.5" fill="#4b5563">POST /nodes/{id}/commands</text>
+<text x="1160.0" y="367" text-anchor="middle" font-size="11.5" fill="#4b5563">POST /assistant</text>
+<text x="1160.0" y="383" text-anchor="middle" font-size="11.5" fill="#4b5563">validates against schemas</text>
+<rect x="1060" y="462" width="200" height="70" rx="8" fill="#fdf4ff" stroke="#d8b4fe" stroke-width="1.5"/>
+<text x="1160.0" y="484" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Amazon Bedrock</text>
+<text x="1160.0" y="503" text-anchor="middle" font-size="11.5" fill="#4b5563">Nova 2 Lite</text>
+<text x="1160.0" y="519" text-anchor="middle" font-size="11.5" fill="#4b5563">read-only questions about your nodes</text>
+<path d="M1160,224 L1160,262" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" marker-start="url(#mb)"/>
+<path d="M1020,300 L1040,300 L1040,320 L1060,320" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)" marker-start="url(#mb)"/>
+<path d="M1060,400 L1040,400 L1040,485 L740,485" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)"/>
+<text x="930" y="500" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">IoT Publish</text>
+<path d="M1160,412 L1160,462" fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mg)"/>
+<text x="1168" y="442" text-anchor="start" font-size="11" fill="#374151" font-style="italic">/assistant</text>
+<rect x="1325" y="130" width="265" height="100" rx="8" fill="#fff" stroke="#fb923c" stroke-width="1.5"/>
+<text x="1457.5" y="152" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Web app</text>
+<text x="1457.5" y="171" text-anchor="middle" font-size="11.5" fill="#4b5563">Amplify · plain HTML/CSS/JS</text>
+<text x="1457.5" y="187" text-anchor="middle" font-size="11.5" fill="#4b5563">Cognito hosted login (PKCE)</text>
+<text x="1457.5" y="203" text-anchor="middle" font-size="11.5" fill="#4b5563">token kept in sessionStorage</text>
+<rect x="1325" y="250" width="265" height="250" rx="8" fill="#fff" stroke="#fb923c" stroke-width="1.5"/>
+<text x="1457.5" y="272" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Dashboard</text>
+<text x="1457.5" y="291" text-anchor="middle" font-size="11.5" fill="#4b5563">register / unclaim nodes</text>
+<text x="1457.5" y="307" text-anchor="middle" font-size="11.5" fill="#4b5563">live cards · 15-min charts</text>
+<text x="1457.5" y="323" text-anchor="middle" font-size="11.5" fill="#4b5563">pig visits by time of day</text>
+<rect x="1340" y="345" width="235" height="140" rx="8" fill="#fff7ed" stroke="#ea580c" stroke-width="1.5"/>
+<text x="1457.5" y="367" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Controls (per node)</text>
+<text x="1457.5" y="386" text-anchor="middle" font-size="11.5" fill="#4b5563">Auto ⇄ Manual switch</text>
+<text x="1457.5" y="402" text-anchor="middle" font-size="11.5" fill="#4b5563">LED on/off (manual only)</text>
+<text x="1457.5" y="418" text-anchor="middle" font-size="11.5" fill="#4b5563">Door limit 5–600 s</text>
+<text x="1457.5" y="434" text-anchor="middle" font-size="11.5" fill="#4b5563">Temp limit −30…20 °C</text>
+<path d="M1260,190 L1325,190" fill="none" stroke="#2563eb" stroke-width="2" marker-end="url(#mb)"/>
+<text x="1292" y="181" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">poll 5 s</text>
+<path d="M1325,215 L1260,215" fill="none" stroke="#ea580c" stroke-width="2" marker-end="url(#mo)"/>
+<text x="1292" y="232" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">commands</text>
+<rect x="1060" y="600" width="200" height="70" rx="8" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="1160.0" y="622" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">Cognito user pool</text>
+<text x="1160.0" y="641" text-anchor="middle" font-size="11.5" fill="#4b5563">issues the ID token</text>
+<text x="1160.0" y="657" text-anchor="middle" font-size="11.5" fill="#4b5563">API Gateway checks it</text>
+<path d="M1400,500 L1400,635 L1260,635" fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mg)"/>
+<text x="1330" y="626" text-anchor="middle" font-size="11" fill="#374151" font-style="italic">login</text>
+<rect x="800" y="600" width="220" height="70" rx="8" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1.5"/>
+<text x="910.0" y="622" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">CloudWatch alarms → SNS</text>
+<text x="910.0" y="641" text-anchor="middle" font-size="11.5" fill="#4b5563">rule errors · invalid nodes</text>
+<text x="910.0" y="657" text-anchor="middle" font-size="11.5" fill="#4b5563">emails pd-alerts</text>
+<path d="M740,520 L770,520 L770,635 L800,635" fill="none" stroke="#6b7280" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#mg)"/>
+<rect x="20" y="540" width="430" height="205" rx="8" fill="#fff7ed" stroke="#fdba74" stroke-width="1.5"/>
+<text x="235.0" y="562" text-anchor="middle" font-size="14" font-weight="700" fill="#111827">A control command, end to end</text>
+<text x="34" y="590" font-size="11.5" fill="#374151">1  Browser: POST /nodes/{id}/commands (mode, LED or limit)</text>
+<text x="34" y="614" font-size="11.5" fill="#374151">2  Lambda checks owner and value → publishes …/cmd, returns cmdId</text>
+<text x="34" y="638" font-size="11.5" fill="#374151">3  Gateway receives it and writes it to the node over BLE</text>
+<text x="34" y="662" font-size="11.5" fill="#374151">4  Node applies it and replies with one state message: ack = cmdId</text>
+<text x="34" y="686" font-size="11.5" fill="#374151">5  Rule stores it in pd_history; browser polls history every 1 s</text>
+<text x="34" y="710" font-size="11.5" fill="#374151">6  Row with that ack = done (ackErr = why refused); 10 s, no row = no answer</text>
+<text x="30" y="772" font-size="11.5" fill="#6b7280">Local test mode (npm run local) swaps all AWS parts for cloud/lambda/pd_api/local/server.mjs: real Lambda code, in-memory tables, simulated nodes that ack commands.</text>
+</svg>

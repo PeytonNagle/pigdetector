@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { ConditionalCheckFailedException } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, DeleteCommand, GetCommand, PutCommand, QueryCommand, ScanCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { IoTDataPlaneClient } from '@aws-sdk/client-iot-data-plane';
+import { BedrockRuntimeClient } from '@aws-sdk/client-bedrock-runtime';
 
 const API_PORT = Number(process.env.API_PORT ?? 3000);
 const WEB_PORT = Number(process.env.WEB_PORT ?? 5500); // the port the stack's CORS list already allows
@@ -54,10 +55,58 @@ DynamoDBDocumentClient.prototype.send = async function send(command) {
   throw new Error(`local server: unsupported command ${command.constructor.name}`);
 };
 
-// Simulated nodes don't act on commands, so a publish is only logged.
+// A publish is logged, then the simulated node acts on it like the firmware does (see applyCommand).
+// SIM_MUTE=1 makes the nodes ignore commands, to try the dashboard's "no answer" path.
+const MUTE = process.env.SIM_MUTE === '1';
 IoTDataPlaneClient.prototype.send = async function send(command) {
-  console.log(`publish ${command.input.topic} ${Buffer.from(command.input.payload).toString('utf8')}`);
+  const payload = Buffer.from(command.input.payload).toString('utf8');
+  console.log(`publish ${command.input.topic} ${payload}`);
+  if (!MUTE) applyCommand(JSON.parse(payload));
   return {};
+};
+
+// There is no Bedrock locally, so a small rule-based stand-in plays the model. Like the real one it only sees
+// the <data> block and the question, so the real Lambda code (what it collects, the limits, the errors) still runs.
+// ASSISTANT_FAIL=1 makes it fail, to try the chat's error message.
+const WINDOW_WORDS = { breakfast: 'breakfast', lunch: 'lunch', dinner: 'dinner', snack: 'snack', midnight: 'midnight_snack', night: 'night' };
+
+function standInAnswer(question, data) {
+  const q = question.toLowerCase();
+  const door = data.nodes.filter((n) => n.type === 'door');
+  const temp = data.nodes.filter((n) => n.type === 'temp');
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+  if (data.nodes.length === 0) return "You don't have any nodes registered yet, so I have no data to answer from.";
+  if (/\b(turn|switch|set|change|send|enable|disable)\b/.test(q)) return "I'm read-only: I can't send commands or change settings. Use the Controls on the node's card.";
+  const word = Object.keys(WINDOW_WORDS).find((w) => q.includes(w));
+  if (word) {
+    if (door.length === 0) return 'None of your nodes is a door node, so I have no openings to count.';
+    return door.map((n) => {
+      const w = n.windows?.[WINDOW_WORDS[word]];
+      return w ? `${n.deviceId} had ${plural(w.openings, 'opening')} at ${word} since ${n.openingsSinceLocal}, ${w.pig} of them pig visits.` : `${n.deviceId} has no data for ${word} yet.`;
+    }).join('\n');
+  }
+  if (/temp|cold|warm|hot|°|degree/.test(q)) {
+    if (temp.length === 0) return 'None of your nodes is a temperature node, so I have no temperature readings.';
+    return temp.map((n) => (n.lastHour.count
+      ? `${n.deviceId}: ${n.lastHour.count} readings in the last hour, from ${n.lastHour.minC} to ${n.lastHour.maxC} °C (mean ${n.lastHour.meanC} °C). Its limit is ${n.latest.limits.tempMaxC} °C.`
+      : `${n.deviceId} has no readings in the last hour.`)).join('\n');
+  }
+  if (/door|open|pig|visit/.test(q)) {
+    if (door.length === 0) return 'None of your nodes is a door node, so I have no openings to report.';
+    return door.map((n) => (n.lastOpeningAt
+      ? `${n.deviceId} last opened at ${n.lastOpeningAt} (UTC), with ${plural(n.openingsLastHour, 'opening')} in the last hour.`
+      : `${n.deviceId} has had no openings since ${n.openingsSinceLocal}.`)).join('\n');
+  }
+  return data.nodes.map((n) => `${n.deviceId} (${n.name}) is a ${n.type} node, ${n.online ? 'online' : 'offline'}, in ${n.latest.mode} mode, LED ${n.latest.led ? 'on' : 'off'}.`).join('\n');
+}
+
+BedrockRuntimeClient.prototype.send = async function send(command) {
+  if (process.env.ASSISTANT_FAIL === '1') throw new Error('local stand-in set to fail');
+  const text = command.input.messages[0].content[0].text;
+  const data = JSON.parse(/<data>\n([\s\S]*)\n<\/data>/.exec(text)[1]);
+  const question = text.slice(text.lastIndexOf('\n\nQuestion: ') + '\n\nQuestion: '.length);
+  console.log(`assistant question: ${question}`);
+  return { output: { message: { content: [{ text: `(local stand-in, not a real model)\n${standInAnswer(question, data)}` }] } } };
 };
 
 // Imported after the patch is in place; the handler looks send() up at call time, so order is only for readability.
@@ -72,23 +121,65 @@ const SIM = [
   { deviceId: 'pd-00000005', type: 'temp' }, // seeded as already owned by another account
 ];
 
-function reading({ deviceId, type }, ts) {
-  const base = { v: 1, deviceId, type, ts, mode: 'auto', ack: null, ackErr: null, source: 'live' };
+// What each simulated node remembers between readings, like the firmware's globals.
+const nodeState = new Map(SIM.map(({ deviceId, type }) => [
+  deviceId,
+  { mode: 'auto', manualLed: false, limits: type === 'door' ? { openMaxSec: 10 } : { tempMaxC: 4.4 } },
+]));
+
+function reading({ deviceId, type }, ts, ack = {}) {
+  const state = nodeState.get(deviceId);
+  const base = { v: 1, deviceId, type, ts, mode: state.mode, ack: ack.cmdId ?? null, ackErr: ack.ackErr ?? null, source: 'live' };
+  // In auto the LED follows the limit; in manual it stays wherever the last setLed put it.
+  const led = (byRule) => (state.mode === 'manual' ? state.manualLed : byRule);
   if (type === 'door') {
-    // A 60 s cycle: open for the first 12 s, with the LED on once it has been open longer than the 10 s limit.
+    // A 60 s cycle: open for the first 12 s, with the LED on once it has been open longer than the limit.
     const phase = ts % 60000;
     const open = phase < 12000;
     const openSec = open ? Math.floor(phase / 1000) : 0;
-    return { ...base, led: open && openSec > 10, door: open ? 'open' : 'closed', openSec, limits: { openMaxSec: 10 } };
+    return { ...base, led: led(open && openSec > state.limits.openMaxSec), door: open ? 'open' : 'closed', openSec, limits: { ...state.limits } };
   }
   const tempC = Math.round((4.2 + 0.6 * Math.sin(ts / 25000 + Number(deviceId.slice(-1))) + (Math.random() - 0.5) * 0.1) * 100) / 100;
-  return { ...base, led: tempC > 4.4, tempC, limits: { tempMaxC: 4.4 } };
+  return { ...base, led: led(tempC > state.limits.tempMaxC), tempC, limits: { ...state.limits } };
 }
 
-function report(device, ts) {
-  const row = reading(device, ts);
+function report(device, ts, ack) {
+  const row = reading(device, ts, ack);
   tables.pd_latest.set(device.deviceId, row);
   tables.pd_history.push(structuredClone(row));
+}
+
+// The firmware's rules for setLimits: whole seconds 5 to 600 for a door, -30 to 20 °C for a temp node.
+const LIMIT_RULES = {
+  door: { key: 'openMaxSec', min: 5, max: 600, whole: true, invalid: 'invalid_open_limit', range: 'open_limit_out_of_range' },
+  temp: { key: 'tempMaxC', min: -30, max: 20, whole: false, invalid: 'invalid_temp_limit', range: 'temp_limit_out_of_range' },
+};
+
+// Does what the node's firmware does with a command, then sends one extra state message at once with
+// ack = cmdId (ackErr says why it refused). The regular tick goes back to ack null.
+function applyCommand({ cmdId, deviceId, action, mode, led, limits }) {
+  const device = SIM.find((d) => d.deviceId === deviceId);
+  if (!device) return;
+  const state = nodeState.get(deviceId);
+  let ackErr = null;
+  if (action === 'setMode') {
+    if (mode === 'manual') {
+      state.manualLed = tables.pd_latest.get(deviceId)?.led ?? false; // manual starts with the LED as it was
+      state.mode = 'manual';
+    } else if (mode === 'auto') state.mode = 'auto';
+    else ackErr = 'invalid_mode';
+  } else if (action === 'setLed') {
+    if (state.mode !== 'manual') ackErr = 'manual_mode_required';
+    else if (typeof led !== 'boolean') ackErr = 'invalid_led_value';
+    else state.manualLed = led;
+  } else if (action === 'setLimits') {
+    const rule = LIMIT_RULES[device.type];
+    const value = limits?.[rule.key];
+    if (typeof value !== 'number' || (rule.whole && !Number.isInteger(value))) ackErr = rule.invalid;
+    else if (value < rule.min || value > rule.max) ackErr = rule.range;
+    else state.limits[rule.key] = value;
+  } else ackErr = 'unknown_action';
+  report(device, Date.now(), { cmdId, ackErr });
 }
 
 const OTHER_USER = '00000000-0000-4000-8000-000000000001';
@@ -120,6 +211,7 @@ const ROUTES = [
   ['PATCH', /^\/nodes\/([^/]+)$/, 'PATCH /nodes/{deviceId}'],
   ['DELETE', /^\/nodes\/([^/]+)$/, 'DELETE /nodes/{deviceId}'],
   ['POST', /^\/nodes\/([^/]+)\/commands$/, 'POST /nodes/{deviceId}/commands'],
+  ['POST', /^\/assistant$/, 'POST /assistant'],
 ];
 
 function cors(req) {

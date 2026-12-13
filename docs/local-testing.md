@@ -8,7 +8,8 @@ Run the whole app on your laptop: the web page, the real `pd-api` Lambda code, a
 |---|---|
 | `web/` pages | Real, served at `http://localhost:5500` |
 | `cloud/lambda/pd_api/index.mjs` (all API routes) | Real, unchanged |
-| AWS IoT publish (`POST /nodes/{id}/commands`) | Logged to the terminal. Simulated nodes ignore commands |
+| AWS IoT publish (`POST /nodes/{id}/commands`) | Logged to the terminal, then the simulated node acts on it and acknowledges it like the firmware (mode, LED, limits). `SIM_MUTE=1` makes nodes ignore commands |
+| Amazon Bedrock (the AI model behind `POST /assistant`) | A small rule-based stand-in. It sees the same data block and question the real model would, so the real Lambda code still runs. Every answer starts with *(local stand-in, not a real model)* |
 | DynamoDB (`pd_nodes`, `pd_latest`, `pd_history`) | In-memory stand-in. Empty again after a restart |
 | API Gateway | A small server at `http://localhost:3000` |
 | Cognito login | Skipped. `?local=<name>` signs you in as user `<name>` |
@@ -24,7 +25,7 @@ The simulated nodes:
 | `pd-00000004` | temp | free to claim |
 | `pd-00000005` | temp | already owned by another account |
 
-The `pd-0000xxxx` range is the one the stack reserves for test gateways, so these IDs can't collide with real hardware. Each door node opens for 12 s every minute. Each temp node drifts around 4.2 °C and crosses its 4.4 °C limit now and then, so the charts move.
+The `pd-0000xxxx` range is the one the stack reserves for test gateways, so these IDs can't collide with real hardware. Each door node opens for 12 s every minute (limit starts at 10 s). Each temp node drifts around 4.2 °C and crosses its 4.4 °C limit now and then, so the charts move. All nodes start in auto mode.
 
 ## Setup
 
@@ -85,6 +86,33 @@ You need Node 22 (the version in `.nvmrc`) and a terminal.
 3. Click it. The status line says *Added 2 to your dashboard*, two cards appear below, and the two IDs leave the list.
 4. The cards show live values and a chart that keeps updating every few seconds.
 
+### Control a node (auto/manual, LED, limits)
+
+Claim `pd-00000001` (door) and `pd-00000002` (temp), then use the **Controls** box on each card.
+
+1. **Starts in Automatic.** The *Automatic* button is highlighted, the **LED** switch is greyed out with *Manual mode only*, and the card says `Mode auto`.
+2. Click **Manual**. Status line: *Switching to manual mode…* then *Switched to manual mode.* (about 1 to 2 s). The card says `Mode manual` and the LED switch is now usable.
+3. Click the **LED** switch. *LED turned on.* appears and the card says `LED on`. Click again for off. In manual mode the LED stays put, even when the door opens or the temperature crosses its limit.
+4. Set a limit. Door card: type `45` in **Door open limit** and click **Set limit** (5 to 600 s, whole numbers). Temp card: type `3.8` in **Temperature limit** (-30 to 20 °C). The card's `Open limit (s)` / `Temp limit (°C)` row and the dashed chart line move to the new value. Limits work in either mode.
+5. Click **Automatic**. The LED switch greys out again and the LED follows the limits: the door LED comes on when the door has been open longer than the limit, the temp LED when the temperature is above its limit.
+6. Try bad values: `4` or `601` on the door, `21` on the temp node, `10.5` on the door, or an empty box. The page shows a red message and sends nothing.
+7. Type a number in a limit box and wait 10 s without clicking **Set limit**. The page refreshes every 5 s, but your typing and cursor stay.
+8. In the server terminal each command shows as a `publish pigdetector/pd-.../cmd {...}` line.
+
+To see the *no answer* case, stop the server and restart it with `SIM_MUTE=1 npm run local`. Any control now shows *No answer from the node within 10 seconds…* and goes back to the node's real state.
+
+### Ask AI (chat)
+
+1. Click **💬 Ask AI** at the bottom right. A panel opens with four suggested questions. Without any claimed nodes, any question gets *You don't have any nodes registered yet…*
+2. Claim `pd-00000001` and `pd-00000002`, then **wait about 10 s**. The assistant only sees readings from after you registered a node, so right after claiming it says there are no readings yet.
+3. Click *What has the temperature been in the last hour?*. After a moment *Thinking…* is replaced by `pd-00000002: N readings in the last hour, from … to … °C`.
+4. Type *How many pig visits were there at breakfast?* and press **Enter** (**Shift+Enter** starts a new line). Door answers count openings per time window.
+5. Type *turn the LED on*. The answer says it is read-only and points you to the Controls.
+6. Reload the page and reopen the chat: the conversation is still there for this tab. **Clear** empties it, and logging out removes it.
+7. Press **Esc** to close the panel.
+
+The stand-in only understands a few kinds of question (status, temperature, door and pig visits, a time of day such as breakfast, and commands). The real model, on the deployed site, handles free-form questions. To see the error message, restart with `ASSISTANT_FAIL=1 npm run local` and ask anything: *The assistant couldn't answer just now…* appears and your question goes back in the box.
+
 ### Remove (unclaim) a device
 
 1. Click **Remove** on a card and confirm.
@@ -107,6 +135,10 @@ Each browser tab keeps its own login, so two tabs are two users.
 | Type `pd-0000ffff` (a node that never reported) | *The cloud hasn't heard from that node yet…* |
 | Type `hello` | *Device ID must be pd- plus 8 hex digits.* |
 | Two tabs both tick the same device and click **Add** | One succeeds. The other lists it under *Couldn't add* |
+| Door limit `601`, `4` or `10.5` | Red message in the page, nothing sent |
+| `setLed` by curl while in auto mode | `409 auto_mode` (the page greys the switch out so you can't) |
+| A question with `ASSISTANT_FAIL=1` | *The assistant couldn't answer just now…* in the chat |
+| Any control with `SIM_MUTE=1` | *No answer from the node within 10 seconds…* |
 
 ## Call the API directly
 
@@ -118,6 +150,11 @@ curl -H "$T" localhost:3000/nodes/available                      # unclaimed dev
 curl -H "$T" -X POST -d '{"deviceId":"pd-00000001","name":"Door"}' localhost:3000/nodes
 curl -H "$T" localhost:3000/nodes                                # my nodes
 curl -H "$T" "localhost:3000/nodes/pd-00000001/history?limit=5"
+curl -H "$T" -X POST -d '{"action":"setMode","mode":"manual"}' localhost:3000/nodes/pd-00000001/commands   # 202 {"cmdId":"c-..."}
+curl -H "$T" -X POST -d '{"action":"setLed","led":true}' localhost:3000/nodes/pd-00000001/commands
+curl -H "$T" -X POST -d '{"action":"setLimits","limits":{"openMaxSec":45}}' localhost:3000/nodes/pd-00000001/commands
+curl -H "$T" "localhost:3000/nodes/pd-00000001/history?limit=3"  # newest row has ack = the cmdId
+curl -H "$T" -X POST -d '{"question":"Are my nodes online?"}' localhost:3000/assistant   # {"answer":"…","devices":[…],"model":"…"}
 curl -H "$T" -X DELETE -i localhost:3000/nodes/pd-00000001       # unclaim: 204 No Content
 curl -i localhost:3000/nodes                                     # no token: 401, as API Gateway does
 ```
@@ -138,4 +175,4 @@ Press `Ctrl+C` in the server terminal and run `npm run local` again. All claims 
 
 ## What this doesn't cover
 
-Real Cognito sign-in, API Gateway's token check and CORS, DynamoDB's real limits (throttling at the provisioned capacity, eventual consistency on the `byOwner` index), IoT Core and the gateway. Test those on the deployed stack: see [setup.md](setup.md) and [api.md](api.md).
+The real firmware and BLE/gateway path (the simulated nodes copy the firmware's rules but are not it), real Cognito sign-in, API Gateway's token check and CORS, DynamoDB's real limits (throttling at the provisioned capacity, eventual consistency on the `byOwner` index), IoT Core and the gateway. Test those on the deployed stack: see [setup.md](setup.md) and [api.md](api.md).
