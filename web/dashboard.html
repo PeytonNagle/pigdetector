@@ -12,7 +12,7 @@
   <a class="skip" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="bar">
-      <a class="brand" href="index.html">🐷 PigDetector</a>
+      <a class="brand" href="index.html"><svg class="logo" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" focusable="false"><rect x="5" y="2" width="14" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5 9.5h14" stroke="currentColor" stroke-width="1.8"/><path d="M8.5 5.2v1.8M8.5 12.2v3.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>PigDetector</a>
       <nav aria-label="Main">
         <ul>
         <li><a href="index.html">Home</a></li>
@@ -46,6 +46,24 @@
         <button id="addSelected" type="button" disabled hidden>Add selected devices to my dashboard</button>
       </section>
       <div id="nodes"></div>
+      <aside class="chat" aria-label="AI assistant">
+        <section id="chatPanel" class="chat-panel" hidden>
+          <div class="chat-head">
+            <h2>Ask about your nodes</h2>
+            <button id="chatClear" type="button" class="link">Clear</button>
+            <button id="chatClose" type="button" class="chat-close" aria-label="Close the assistant">×</button>
+          </div>
+          <p class="muted chat-intro">Ask about readings, door openings and pig visits. The assistant only reads your data: to change a node, use its Controls. Each question is answered on its own, so it doesn't remember earlier ones.</p>
+          <div id="chatLog" class="chat-log" role="log" aria-live="polite" aria-label="Conversation" tabindex="0"></div>
+          <div id="chatSuggestions" class="chat-suggestions"></div>
+          <form id="chatForm" class="chat-form">
+            <textarea id="chatInput" rows="2" placeholder="Ask a question…" aria-label="Your question"></textarea>
+            <button id="chatSend" type="submit">Send</button>
+            <span id="chatCount" class="muted chat-count" aria-hidden="true"></span>
+          </form>
+        </section>
+        <button id="chatToggle" type="button" class="chat-toggle" aria-expanded="false" aria-controls="chatPanel">💬 Ask AI</button>
+      </aside>
     </section>
   </main>
   <footer class="site-footer">

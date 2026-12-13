@@ -1,5 +1,6 @@
 import { API_URL, LOCAL } from './auth.js';
 import { syncNav } from './nav.js';
+import { initChat } from './chat.js';
 
 const POLL_MS = 5000;
 const CHART_WINDOW_MS = 15 * 60 * 1000;
@@ -139,29 +140,302 @@ function nodeRows(node) {
   return rows;
 }
 
+// Each node keeps one card for as long as it is on the dashboard. The 5 s refresh updates the readings
+// inside it but never rebuilds the controls, so a limit being typed isn't wiped and focus isn't lost.
+const cards = new Map(); // deviceId -> { el, title, remove, info, chart, visits }
+
+function makeCard(node) {
+  const el = Object.assign(document.createElement('article'), { className: 'card' });
+  const head = Object.assign(document.createElement('div'), { className: 'card-head' });
+  const title = document.createElement('h2');
+  const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: 'Remove' });
+  remove.addEventListener('click', () => {
+    const current = nodes.find((n) => n.deviceId === node.deviceId);
+    if (current) removeNode(current);
+  });
+  head.append(title, remove);
+  const [readoutBox, info, chartBox, visitsBox] = ['node-readout', 'node-info', 'node-chart', 'node-visits'].map((className) => Object.assign(document.createElement('div'), { className }));
+  el.classList.add('node');
+  el.append(head, readoutBox, info, makeControls(node), chartBox, visitsBox);
+  return { el, title, remove, readout: readoutBox, info, chart: chartBox, visits: visitsBox };
+}
+
+// The LCD-style panel at the top of a card: what the fridge is doing right now, in big digits.
+// state is "ok", "alert" (too warm, door open too long, probe fault) or "offline"; it colours the card too.
+function readout(node) {
+  const s = node.latest ?? {};
+  const limits = s.limits ?? {};
+  let label;
+  let value;
+  let badge;
+  let detail;
+  let state = 'ok';
+  if (node.type === 'temp') {
+    label = 'Temperature';
+    const warm = typeof s.tempC === 'number' && typeof limits.tempMaxC === 'number' && s.tempC > limits.tempMaxC;
+    value = typeof s.tempC === 'number' ? `${s.tempC.toFixed(1)} °C` : '— °C';
+    [badge, state] = typeof s.tempC !== 'number' ? ['⚠ Probe fault', 'alert'] : warm ? ['⚠ Too warm', 'alert'] : ['✓ Cold enough', 'ok'];
+    detail = typeof limits.tempMaxC === 'number' ? `Limit ${limits.tempMaxC} °C` : '';
+  } else {
+    label = 'Door';
+    const open = s.door === 'open';
+    const tooLong = open && typeof limits.openMaxSec === 'number' && s.openSec >= limits.openMaxSec;
+    value = open ? `Open ${s.openSec ?? 0} s` : 'Closed';
+    [badge, state] = tooLong ? ['⚠ Open too long', 'alert'] : open ? ['Open', 'ok'] : ['✓ Closed', 'ok'];
+    detail = typeof limits.openMaxSec === 'number' ? `Limit ${limits.openMaxSec} s` : '';
+  }
+  if (node.online === false) [badge, state] = ['Offline', 'offline'];
+  const el = Object.assign(document.createElement('div'), { className: 'readout' });
+  const main = document.createElement('div');
+  main.append(
+    Object.assign(document.createElement('div'), { className: 'readout-label', textContent: label }),
+    Object.assign(document.createElement('div'), { className: 'readout-value', textContent: value }),
+  );
+  const side = Object.assign(document.createElement('div'), { className: 'readout-side' });
+  side.append(
+    Object.assign(document.createElement('span'), { className: 'readout-badge', textContent: badge }),
+    Object.assign(document.createElement('span'), { textContent: [detail, s.led === true ? 'LED on' : s.led === false ? 'LED off' : ''].filter(Boolean).join(' · ') }),
+  );
+  el.append(main, side);
+  return { el, state };
+}
+
 function render() {
   const list = $('nodes');
-  list.replaceChildren();
+  for (const [id, card] of cards) {
+    if (nodes.some((n) => n.deviceId === id)) continue;
+    card.el.remove();
+    cards.delete(id);
+    panels.delete(id);
+  }
+  list.querySelector('.empty')?.remove();
   if (nodes.length === 0) {
-    list.append(Object.assign(document.createElement('p'), { className: 'muted', textContent: 'No nodes yet. Register one above.' }));
+    list.append(Object.assign(document.createElement('p'), { className: 'muted empty', textContent: 'No nodes yet. Register one above.' }));
     return;
   }
-  for (const node of nodes) {
-    const card = document.createElement('article');
-    card.className = 'card';
+  nodes.forEach((node, i) => {
+    let card = cards.get(node.deviceId);
+    if (!card) {
+      card = makeCard(node);
+      cards.set(node.deviceId, card);
+    }
+    card.title.textContent = node.name;
+    card.remove.setAttribute('aria-label', `Remove ${node.name} from my dashboard`);
     const dl = document.createElement('dl');
     for (const [label, value] of nodeRows(node)) {
       dl.append(Object.assign(document.createElement('dt'), { textContent: label }));
       dl.append(Object.assign(document.createElement('dd'), { textContent: fmt(value) }));
     }
-    const head = Object.assign(document.createElement('div'), { className: 'card-head' });
-    const remove = Object.assign(document.createElement('button'), { type: 'button', className: 'danger', textContent: 'Remove' });
-    remove.setAttribute('aria-label', `Remove ${node.name} from my dashboard`);
-    remove.addEventListener('click', () => removeNode(node));
-    head.append(Object.assign(document.createElement('h2'), { textContent: node.name }), remove);
-    card.append(head, dl, chart(node));
-    if (node.type === 'door') card.append(visitsTable(node));
-    list.append(card);
+    const display = readout(node);
+    card.el.dataset.state = display.state;
+    card.readout.replaceChildren(display.el);
+    card.info.replaceChildren(dl);
+    card.chart.replaceChildren(chart(node));
+    card.visits.replaceChildren(...(node.type === 'door' ? [visitsTable(node)] : []));
+    syncControls(node);
+    // Only move a card that is out of place: moving one blurs whatever is focused inside it.
+    if (list.children[i] !== card.el) list.insertBefore(card.el, list.children[i] ?? null);
+  });
+}
+
+// ---- Controls: auto/manual switch, LED, and the node's limit -------------------------------------------
+// Every control sends POST /nodes/{id}/commands, then polls history for the node's ack (docs/api.md).
+
+const ACK_POLL_MS = 1000;
+const ACK_TIMEOUT_MS = 10000;
+const LIMIT_SPECS = {
+  door: { key: 'openMaxSec', label: 'Door open limit', unit: 's', min: 5, max: 600, whole: true, step: 1 },
+  temp: { key: 'tempMaxC', label: 'Temperature limit', unit: '°C', min: -30, max: 20, whole: false, step: 0.1 },
+};
+// What the node said when it refused (ackErr), in the user's words.
+const ACK_ERRORS = {
+  manual_mode_required: 'The node says the LED can only be changed in manual mode.',
+  invalid_open_limit: 'The node refused that limit. Use a whole number of seconds from 5 to 600.',
+  open_limit_out_of_range: 'The node refused that limit. Use 5 to 600 seconds.',
+  invalid_temp_limit: 'The node refused that limit. Use a number from -30 to 20 °C.',
+  temp_limit_out_of_range: 'The node refused that limit. Use -30 to 20 °C.',
+};
+// What the API said when it didn't send the command at all (error code).
+const COMMAND_ERRORS = {
+  auto_mode: 'The LED can only be changed in manual mode. Switch to Manual first.',
+  invalid_command: 'The cloud rejected that value.',
+  node_not_found: 'This node is no longer on your account.',
+  publish_failed: "The cloud couldn't send the command. Try again.",
+};
+
+class NodeRefused extends Error {}
+class NoAnswer extends Error {}
+
+const panels = new Map(); // deviceId -> the control panel's elements
+const busy = new Set(); // deviceIds with a command in flight; one at a time per node
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function makeControls(node) {
+  const spec = LIMIT_SPECS[node.type];
+  const el = Object.assign(document.createElement('section'), { className: 'controls' });
+  // Static markup only: nothing from the API goes in here. The node's ID is set on the radios below.
+  el.innerHTML = `
+    <h3>Controls</h3>
+    <p class="muted offline" hidden>This node is offline. Commands won't reach it until it reports again.</p>
+    <div class="control-row">
+      <span class="control-label mode-label">Control mode</span>
+      <div class="segmented" role="radiogroup">
+        <label class="seg"><input type="radio" value="auto"><span>Automatic</span></label>
+        <label class="seg"><input type="radio" value="manual"><span>Manual</span></label>
+      </div>
+    </div>
+    <div class="control-row">
+      <span class="control-label">LED</span>
+      <button type="button" class="switch" role="switch" aria-checked="false" aria-label="LED"></button>
+      <span class="muted hint">Manual mode only. Switch to Manual to use it.</span>
+    </div>
+    <form class="limit-form" novalidate>
+      <label class="control-label limit-label"></label>
+      <input class="limit-input" type="number" inputmode="decimal" required>
+      <span class="unit"></span>
+      <button type="submit">Set limit</button>
+      <span class="muted range"></span>
+    </form>
+    <p class="muted command-status" role="status"></p>`;
+  const q = (selector) => el.querySelector(selector);
+  const id = (suffix) => `${suffix}-${node.deviceId}`; // unique per card, so the labels point at the right control
+  const panel = {
+    el,
+    spec,
+    offline: q('.offline'),
+    radios: [...el.querySelectorAll('input[type=radio]')],
+    led: q('.switch'),
+    hint: q('.hint'),
+    form: q('.limit-form'),
+    limit: q('.limit-input'),
+    submit: q('.limit-form button'),
+    status: q('.command-status'),
+  };
+  q('.mode-label').id = id('mode-label');
+  q('.segmented').setAttribute('aria-labelledby', id('mode-label'));
+  panel.limit.id = id('limit');
+  q('.limit-label').htmlFor = id('limit');
+  q('.limit-label').textContent = spec.label;
+  q('.unit').textContent = spec.unit;
+  q('.range').textContent = `${spec.min} to ${spec.max}${spec.whole ? ', whole numbers' : ''}`;
+  Object.assign(panel.limit, { min: spec.min, max: spec.max, step: spec.step });
+  for (const radio of panel.radios) {
+    radio.name = id('mode');
+    radio.addEventListener('change', () => {
+      const text = radio.value === 'manual' ? 'manual' : 'automatic';
+      runCommand(node.deviceId, { action: 'setMode', mode: radio.value }, `Switching to ${text} mode…`, `Switched to ${text} mode.`);
+    });
+  }
+  panel.led.addEventListener('click', () => {
+    const on = panel.led.getAttribute('aria-checked') !== 'true';
+    panel.led.setAttribute('aria-checked', String(on)); // shown at once; reverts if the node refuses
+    panel.led.textContent = on ? 'On' : 'Off';
+    runCommand(node.deviceId, { action: 'setLed', led: on }, `Turning the LED ${on ? 'on' : 'off'}…`, `LED turned ${on ? 'on' : 'off'}.`);
+  });
+  panel.limit.addEventListener('input', () => { panel.limit.dataset.dirty = '1'; });
+  panel.form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const { value, error } = parseLimit(spec, panel.limit.value);
+    if (error) return setCommandStatus(node.deviceId, error, 'error');
+    runCommand(
+      node.deviceId,
+      { action: 'setLimits', limits: { [spec.key]: value } },
+      `Setting the ${spec.label.toLowerCase()} to ${value} ${spec.unit}…`,
+      `${spec.label} is now ${value} ${spec.unit}.`,
+      () => delete panel.limit.dataset.dirty,
+    );
+  });
+  panels.set(node.deviceId, panel);
+  return el;
+}
+
+function parseLimit(spec, raw) {
+  const text = raw.trim();
+  const value = Number(text);
+  if (text === '' || !Number.isFinite(value)) return { error: `Enter a number for the ${spec.label.toLowerCase()}.` };
+  if (spec.whole && !Number.isInteger(value)) return { error: `The ${spec.label.toLowerCase()} must be a whole number of ${spec.unit === 's' ? 'seconds' : spec.unit}.` };
+  if (value < spec.min || value > spec.max) return { error: `The ${spec.label.toLowerCase()} must be from ${spec.min} to ${spec.max} ${spec.unit}.` };
+  return { value };
+}
+
+// Puts the node's reported state into its controls. While a command is in flight the user's own
+// choice stays on screen, and the controls are locked so two commands never overlap.
+function syncControls(node) {
+  const panel = panels.get(node.deviceId);
+  if (!panel) return;
+  const state = node.latest ?? {};
+  const working = busy.has(node.deviceId);
+  const manual = state.mode === 'manual';
+  panel.offline.hidden = node.online !== false;
+  if (!working) {
+    for (const radio of panel.radios) radio.checked = radio.value === state.mode;
+    panel.led.setAttribute('aria-checked', String(state.led === true));
+    panel.led.textContent = state.led === true ? 'On' : 'Off';
+    // A limit the user is typing is theirs until they send it or leave the box.
+    if (!panel.limit.dataset.dirty && document.activeElement !== panel.limit) panel.limit.value = state.limits?.[panel.spec.key] ?? '';
+  }
+  for (const radio of panel.radios) radio.disabled = working;
+  panel.led.disabled = working || !manual;
+  panel.hint.hidden = manual;
+  panel.limit.disabled = working;
+  panel.submit.disabled = working;
+}
+
+function setCommandStatus(deviceId, text, kind = '') {
+  const panel = panels.get(deviceId);
+  if (!panel) return;
+  panel.status.textContent = text;
+  panel.status.className = `muted command-status ${kind}`.trim();
+}
+
+// POST the command, then look for the node's answer: the history row whose ack is our cmdId.
+async function sendCommand(deviceId, body) {
+  const { cmdId } = await api('POST', `/nodes/${deviceId}/commands`, body);
+  const deadline = Date.now() + ACK_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(ACK_POLL_MS);
+    let items;
+    try {
+      ({ items } = await api('GET', `/nodes/${deviceId}/history?limit=10`));
+    } catch (err) {
+      if (err instanceof SignedOut) throw err;
+      continue; // one failed read (say, throttled) shouldn't lose a command that may have worked
+    }
+    const answer = items.find((item) => item.ack === cmdId);
+    if (!answer) continue;
+    if (answer.ackErr) throw Object.assign(new NodeRefused(answer.ackErr), { code: answer.ackErr });
+    return answer;
+  }
+  throw new NoAnswer();
+}
+
+async function runCommand(deviceId, body, working, done, onSuccess) {
+  if (busy.has(deviceId)) return;
+  const panel = panels.get(deviceId);
+  const focused = panel?.el.contains(document.activeElement) ? document.activeElement : null;
+  busy.add(deviceId);
+  setCommandStatus(deviceId, working);
+  syncControls(nodes.find((n) => n.deviceId === deviceId) ?? { deviceId });
+  try {
+    const answer = await sendCommand(deviceId, body);
+    const node = nodes.find((n) => n.deviceId === deviceId);
+    // Show the node's own reply now instead of waiting for the next poll.
+    if (node) node.latest = { ...node.latest, ...Object.fromEntries(Object.entries(answer).filter(([key]) => key !== 'source')) };
+    onSuccess?.();
+    setCommandStatus(deviceId, done, 'ok');
+  } catch (err) {
+    if (err instanceof SignedOut) {
+      busy.delete(deviceId);
+      return signOutLocally('Your session expired. Log in again.');
+    }
+    const message = err instanceof NoAnswer
+      ? "No answer from the node within 10 seconds. It may be offline. The command isn't queued, so send it again once the node is back."
+      : (err instanceof NodeRefused ? ACK_ERRORS[err.code] : COMMAND_ERRORS[err.code]) ?? `Couldn't send the command: ${err.message}`;
+    setCommandStatus(deviceId, message, 'error');
+  } finally {
+    busy.delete(deviceId);
+    if (!$('dashboard').hidden) render(); // puts the controls back to what the node really reports
+    if (focused?.isConnected && !focused.disabled) focused.focus();
   }
 }
 
@@ -461,6 +735,11 @@ async function addSelected() {
   }
 }
 
+initChat({
+  ask: (question) => api('POST', '/assistant', { question }),
+  isSignedOut: (err) => err instanceof SignedOut,
+  onSignedOut: () => signOutLocally('Your session expired. Log in again.'),
+});
 $('showAvailable').addEventListener('click', showAvailable);
 $('addSelected').addEventListener('click', addSelected);
 $('register').addEventListener('submit', register);
