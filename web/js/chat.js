@@ -45,6 +45,7 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
   const suggestions = $('chatSuggestions');
   let messages = load();
   let waiting = false;
+  let generation = 0; // bumped by clear() so a reply that arrives afterwards is dropped
 
   function addBubble(role, text) {
     const bubble = Object.assign(document.createElement('div'), { className: `msg ${role}`, textContent: text });
@@ -61,9 +62,12 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
   }
 
   function clear() {
+    generation += 1;
+    waiting = false;
     messages = [];
     save(messages);
     render();
+    updateCount();
   }
 
   function updateCount() {
@@ -88,6 +92,7 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
       return render();
     }
     waiting = true;
+    const gen = generation;
     messages.push({ role: 'user', text: question });
     input.value = '';
     suggestions.hidden = true;
@@ -98,13 +103,15 @@ export function initChat({ ask, isSignedOut, onSignedOut }) {
     log.scrollTop = log.scrollHeight;
     try {
       const { answer } = await ask(question);
+      if (gen !== generation) return;
       messages.push({ role: 'assistant', text: answer });
     } catch (err) {
+      if (gen !== generation) return;
       if (isSignedOut(err)) return onSignedOut();
       messages.push({ role: 'error', text: ERRORS[err.code] ?? `The assistant couldn't answer: ${err.message}` });
       if (!input.value) input.value = question; // so a failed question can be sent again with one click
     } finally {
-      waiting = false;
+      if (gen === generation) waiting = false;
     }
     save(messages);
     render();

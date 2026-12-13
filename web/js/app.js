@@ -370,8 +370,8 @@ function syncControls(node) {
     for (const radio of panel.radios) radio.checked = radio.value === state.mode;
     panel.led.setAttribute('aria-checked', String(state.led === true));
     panel.led.textContent = state.led === true ? 'On' : 'Off';
-    // A limit the user is typing is theirs until they send it or leave the box.
-    if (document.activeElement !== panel.limit) panel.limit.value = state.limits?.[panel.spec.key] ?? '';
+    // A limit the user is typing is theirs until they leave the form (the box or its Set button).
+    if (!panel.form.contains(document.activeElement)) panel.limit.value = state.limits?.[panel.spec.key] ?? '';
   }
   for (const radio of panel.radios) radio.disabled = working;
   panel.led.disabled = working || !manual;
