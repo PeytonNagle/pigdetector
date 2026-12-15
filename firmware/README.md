@@ -85,6 +85,12 @@ Firmware for the ECE 513 PigDetector IoT project.
 - Door: `pd-57fb8703`
 - Gateway MQTT client ID: `pd-gw-01`
 
+Each node builds its device ID from the nRF52840's factory ID and prints it on serial at boot. Nodes are identified by device ID in three ways:
+
+- **Command replies:** every command reply a node sends over BLE is JSON that carries its own `deviceId`. The gateway accepts a reply only if that ID matches the node it expects on that link.
+- **Commands:** each command carries the target `deviceId`. The gateway writes it only to that node's BLE link, and the node ignores any command whose `deviceId` isn't its own.
+- **Readings:** the regular 2-second readings are short text lines (`TEMP,…` / `DOOR,…`) sent on the node's own BLE connection. The gateway knows which node is on each connection, adds that node's `deviceId`, and publishes the reading to `pigdetector/{deviceId}/state`.
+
 ## Testing
 
 The firmware has been tested for:
